@@ -69,7 +69,7 @@ Demo mode uses sample data and never calls the API.
 
 ## Backups to a NAS
 
-On the Maintenance tab, set the share folder (for example `\\192.168.1.171\backups\palworld`), a NAS user with write access, and its password, then click **Test connection**. The password is encrypted with DPAPI and can only be decrypted by SYSTEM on that machine. Backups are named `palworld-YYYY-MM-DD_HHmm.zip` and contain `SaveGames\` plus the server's config files. To restore, stop the server and copy `SaveGames\` back into `Pal\Saved\`.
+On the Maintenance tab, set the share folder (for example `\\192.168.1.171\backups\palworld`), a NAS user with write access, and its password, then click **Test connection**. The password is encrypted with DPAPI and can only be decrypted by SYSTEM on that machine. Backups are named `palworld-YYYY-MM-DD_HHmmss.zip` and contain the current world from `SaveGames\` (without Palworld's own rolling `backup` snapshots) plus the server's config files. To restore, stop the server and copy `SaveGames\` back into `Pal\Saved\`.
 
 ## Game updates
 

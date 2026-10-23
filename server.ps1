@@ -254,10 +254,12 @@ function Remove-OldBackups($dir, [int]$days) {
 function Invoke-Backup {
     $cfg = Get-Schedule
     if (Get-ServerProc) { try { Invoke-PalApi POST 'save' $null | Out-Null; Start-Sleep 5 } catch { Write-Log "save before backup failed: $($_.Exception.Message)" } }
-    $stamp = Get-Date -Format 'yyyy-MM-dd_HHmm'
+    $stamp = Get-Date -Format 'yyyy-MM-dd_HHmmss'
     # Copy first so the zip never reads files the server is writing
     $tmp = Join-Path $env:TEMP "palbak_$stamp"
     Copy-Item "$PalDir\Pal\Saved\SaveGames" "$tmp\SaveGames" -Recurse
+    # Skip Palworld's own rolling snapshots; these zips replace them
+    Get-ChildItem "$tmp\SaveGames" -Directory -Recurse -Filter backup | Remove-Item -Recurse -Force
     New-Item -ItemType Directory "$tmp\Config" | Out-Null
     Copy-Item "$PalDir\Pal\Saved\Config\WindowsServer\PalWorldSettings.ini", "$PalDir\Pal\Saved\Config\WindowsServer\Engine.ini", $ModIni "$tmp\Config" -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $BackupDir | Out-Null
