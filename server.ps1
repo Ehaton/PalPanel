@@ -408,7 +408,14 @@ function Set-ModIni([bool]$global, $active) {
             foreach ($m in ($active | Select-Object -Unique)) { $out.Add("ActiveModList=$m") }
         }
     }
-    Set-Content $ModIni $out -Encoding UTF8
+    # No BOM, matching the file the server generates
+    [IO.File]::WriteAllLines($ModIni, [string[]]$out, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Get-WorkshopRoot {
+    # Honor WorkshopRootDir (e.g. Steam's workshop\content\1623730) like the server does
+    $line = Get-ModLines | Where-Object { $_ -match '^WorkshopRootDir=\S' } | Select-Object -First 1
+    if ($line) { $line.Substring(16).Trim() } else { $Workshop }
 }
 
 function Read-ModInfo($dir) {
@@ -427,8 +434,9 @@ function Read-ModInfo($dir) {
 
 function Get-Mods {
     $active = Get-ActiveMods
-    if (-not (Test-Path $Workshop)) { return }
-    foreach ($d in Get-ChildItem $Workshop -Directory) {
+    $root = Get-WorkshopRoot
+    if (-not (Test-Path $root)) { return }
+    foreach ($d in Get-ChildItem $root -Directory) {
         if (-not (Test-Path (Join-Path $d.FullName 'Info.json'))) { continue }
         $m = Read-ModInfo $d.FullName
         $m | Add-Member folder $d.Name
@@ -438,7 +446,9 @@ function Get-Mods {
 }
 
 function Find-ModFolder($packageName) {
-    foreach ($d in Get-ChildItem $Workshop -Directory) {
+    $root = Get-WorkshopRoot
+    if (-not (Test-Path $root)) { return }
+    foreach ($d in Get-ChildItem $root -Directory) {
         $info = Join-Path $d.FullName 'Info.json'
         if ((Test-Path $info) -and (Read-ModInfo $d.FullName).packageName -eq $packageName) { return $d.FullName }
     }
@@ -454,10 +464,11 @@ function Install-ModZip([byte[]]$bytes) {
         if (-not $info) { throw 'No Info.json in the zip, so this is not a Palworld mod package' }
         $m = Read-ModInfo $info.Directory.FullName
         if (-not $m.packageName) { throw 'Info.json has no PackageName' }
-        New-Item -ItemType Directory -Force $Workshop | Out-Null
+        $root = Get-WorkshopRoot
+        New-Item -ItemType Directory -Force $root | Out-Null
         $existing = Find-ModFolder $m.packageName
         if ($existing) { Remove-Item $existing -Recurse -Force }
-        Copy-Item $info.Directory.FullName (Join-Path $Workshop ($m.packageName -replace '[^A-Za-z0-9_.-]', '_')) -Recurse
+        Copy-Item $info.Directory.FullName (Join-Path $root ($m.packageName -replace '[^A-Za-z0-9_.-]', '_')) -Recurse
         $m
     } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
@@ -578,7 +589,18 @@ function Handle($ctx) {
             Send-Json $ctx 200 @{ message = "Connected to $dest and wrote a test file. $count backup(s) there." }
         }
         'POST /api/jobs/run' { $b = Read-JsonBody $req; Start-PanelJob ([string]$b.job); Send-Json $ctx 200 @{ ok = $true } }
-        'GET /api/mods' { Send-Json $ctx 200 @{ globalEnabled = (Get-ModsGlobal); mods = @(Get-Mods) } }
+        'GET /api/mods' { Send-Json $ctx 200 @{ globalEnabled = (Get-ModsGlobal); mods = @(Get-Mods); workshopRoot = (Get-WorkshopRoot); defaultRoot = $Workshop } }
+        'POST /api/mods/root' {
+            $b = Read-JsonBody $req
+            $path = ([string]$b.path).Trim()
+            if ($path -and -not (Test-Path $path -PathType Container)) { throw "Folder not found: $path" }
+            # Blank means the server's default Mods\Workshop folder
+            $lines = @(Get-ModLines | Where-Object { $_ -notmatch '^WorkshopRootDir=' })
+            $out = foreach ($l in $lines) { $l; if ($l -match '^\[PalModSettings\]') { "WorkshopRootDir=$path" } }
+            [IO.File]::WriteAllLines($ModIni, [string[]]$out, (New-Object System.Text.UTF8Encoding($false)))
+            Write-Log "workshop root set to '$path'"
+            Send-Json $ctx 200 @{ ok = $true }
+        }
         'POST /api/mods/upload' {
             $m = Install-ModZip (Read-Body $req)
             Write-Log "mod installed $($m.packageName) $($m.version)"
@@ -597,10 +619,16 @@ function Handle($ctx) {
         'POST /api/mods/delete' {
             $b = Read-JsonBody $req
             $dir = Find-ModFolder ([string]$b.packageName)
-            if ($dir) { Remove-Item $dir -Recurse -Force }
             Set-ModIni (Get-ModsGlobal) (Get-ActiveMods | Where-Object { $_ -ne $b.packageName })
+            # Steam owns its Workshop folder and would re-download a deleted item, so only disable there
+            if ($dir -and (Get-WorkshopRoot) -ne $Workshop) {
+                Write-Log "mod disabled (Steam folder) $($b.packageName)"
+                Send-Json $ctx 200 @{ message = 'Disabled. This mod lives in a Steam Workshop folder, so unsubscribe in Steam to delete its files.' }
+                return
+            }
+            if ($dir) { Remove-Item $dir -Recurse -Force }
             Write-Log "mod removed $($b.packageName)"
-            Send-Json $ctx 200 @{ ok = $true }
+            Send-Json $ctx 200 @{ ok = $true; message = 'Removed. Restart to apply.' }
         }
         default { Send-Json $ctx 404 @{ error = 'Not found' } }
     }

@@ -1,0 +1,16 @@
+{
+  "ModName": "Panel Loader Test",
+  "PackageName": "PanelLoaderTest",
+  "Version": "1.0.0",
+  "DebugMode": false,
+  "Author": "cfiaschetti",
+  "Dependencies": [],
+  "Tags": ["Utilities"],
+  "InstallRule": [
+    {
+      "Type": "Paks",
+      "IsServer": true,
+      "Targets": ["./Payload"]
+    }
+  ]
+}

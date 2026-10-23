@@ -71,6 +71,14 @@ Demo mode uses sample data and never calls the API.
 
 On the Maintenance tab, set the share folder (for example `\\192.168.1.171\backups\palworld`), a NAS user with write access, and its password, then click **Test connection**. The password is encrypted with DPAPI and can only be decrypted by SYSTEM on that machine. Backups are named `palworld-YYYY-MM-DD_HHmmss.zip` and contain the current world from `SaveGames\` (without Palworld's own rolling `backup` snapshots) plus the server's config files. To restore, stop the server and copy `SaveGames\` back into `Pal\Saved\`.
 
+## Mods
+
+Palworld's official mod loader (Windows server only) reads `Mods\PalModSettings.ini` at startup and installs every enabled package from the Workshop folder into the game folder according to its `Info.json` `InstallRule` types (Paks, Lua, LogicMods, UE4SS, PalSchema). Only rules marked `"IsServer": true` apply to a dedicated server, and Lua/LogicMods mods also need the UE4SS core package enabled.
+
+The **Workshop folder** setting on the Mods tab sets `WorkshopRootDir`. The simplest setup is to subscribe to mods in the Steam client on the server machine and point this at `C:\Program Files (x86)\Steam\steamapps\workshop\content\1623730`. Mods there are listed automatically; Remove only disables them, because Steam owns those files.
+
+`examples/PanelLoaderTest` is a harmless package (a text file of type Paks) for checking the upload and enable flow. In testing, a hand-made package uploaded this way was not deployed by the loader (no `Mods\ManagedMods` entry), so the loader may only install items that came from Steam Workshop. Test with a real Workshop item before relying on uploads.
+
 ## Game updates
 
 Updates use [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD), which the panel downloads to `C:\steamcmd` on first use and checks for Valve's signature. If the Steam client also manages the server install, both can update it; the panel reads whichever manifest has the newer build.

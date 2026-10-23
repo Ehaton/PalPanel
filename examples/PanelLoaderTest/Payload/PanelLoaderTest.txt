@@ -1,0 +1,2 @@
+Harmless test file deployed by the Palworld official mod loader.
+If you can read this inside Pal\Content\Paks\~WorkshopMods, the loader works.

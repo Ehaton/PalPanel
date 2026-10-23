@@ -343,6 +343,16 @@ tr:last-child td { border-bottom: 0; }
         </div>
       </div>
       <div class="mods" id="mlist"></div>
+      <div class="card" style="margin-top:18px">
+        <div class="card-head"><h2>Workshop folder</h2></div>
+        <p class="muted" style="margin-top:0">Where the server looks for mod packages. Point it at Steam's Workshop folder to use mods you subscribe to in Steam on this machine; uploads go to the same place.</p>
+        <div class="row">
+          <input type="text" id="wsRoot" class="grow mono">
+          <button class="btn" id="wsSteam">Use Steam's folder</button>
+          <button class="btn ghost" id="wsDefault">Use default</button>
+          <button class="btn primary" id="wsSave">Save</button>
+        </div>
+      </div>
     </section>
 
     <!-- Maintenance -->
@@ -768,6 +778,8 @@ async function loadMods() {
     const m = await api('/api/mods');
     $('#modsGlobal').checked = m.globalEnabled;
     $('#navMods').textContent = m.mods.length;
+    defaultRoot = m.defaultRoot;
+    if (document.activeElement !== $('#wsRoot')) $('#wsRoot').value = m.workshopRoot || '';
     const list = $('#mlist');
     list.replaceChildren();
     for (const md of m.mods) {
@@ -778,7 +790,7 @@ async function loadMods() {
       const del = el('button', { className: 'btn sm danger', textContent: 'Remove' });
       del.onclick = () => {
         if (confirm('Remove ' + md.name + '?'))
-          busy(del, api('/api/mods/delete', { packageName: md.packageName }).then(() => { toast('Removed. Restart to apply.'); loadMods(); }).catch(fail));
+          busy(del, api('/api/mods/delete', { packageName: md.packageName }).then(r => { toast(r.message || 'Removed. Restart to apply.'); loadMods(); }).catch(fail));
       };
       list.append(el('div', { className: 'mod' },
         el('div', { className: 'top' },
@@ -793,6 +805,16 @@ async function loadMods() {
     if (!m.mods.length) list.append(el('div', { className: 'empty', style: 'grid-column:1/-1', textContent: 'No mods installed yet.' }));
   } catch (e) { fail(e); }
 }
+
+let defaultRoot = '';
+const STEAM_WORKSHOP = 'C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\1623730';
+$('#wsSteam').onclick = () => { $('#wsRoot').value = STEAM_WORKSHOP; };
+$('#wsDefault').onclick = () => { $('#wsRoot').value = defaultRoot; };
+$('#wsSave').onclick = e => {
+  const v = $('#wsRoot').value.trim();
+  // The default folder is stored as blank so the server keeps using its own default
+  busy(e.currentTarget, api('/api/mods/root', { path: v === defaultRoot ? '' : v }).then(() => { toast('Workshop folder saved. Restart to apply.'); loadMods(); }).catch(fail));
+};
 
 $('#modsGlobal').onchange = e => api('/api/mods/global', { enabled: e.target.checked }).then(() => toast('Saved. Restart to apply.')).catch(fail);
 
@@ -893,7 +915,8 @@ function demoApi(path, body) {
       { name: 'TamerTom', userId: 'steam_76561198000000001', added: '2026-10-22' },
       { name: 'Lamball Larry', userId: 'xbox_2535400000000002', added: '2026-10-22' } ],
       blocked: [{ name: 'RandoRaider', userId: 'steam_76561198000000999', at: '2026-10-22 19:41' }] },
-    mods: { globalEnabled: true, mods: [
+    mods: { globalEnabled: true, workshopRoot: 'C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\1623730',
+      defaultRoot: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\PalServer\\Mods\\Workshop', mods: [
       { name: 'Better Bases', packageName: 'BetterBases', version: '1.2.0', author: 'pal-dev', isServer: true, enabled: true },
       { name: 'Fast Travel Anywhere', packageName: 'FastTravelAnywhere', version: '0.9.1', author: 'wanderer', isServer: true, enabled: false },
       { name: 'Pretty HUD', packageName: 'PrettyHUD', version: '2.0.0', author: '', isServer: false, enabled: false } ] },
