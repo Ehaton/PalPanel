@@ -1,0 +1,787 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Palworld Panel</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2338c6b4'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%230b1217'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #0b1217;
+  --bg-2: #0f181f;
+  --panel: #131e26;
+  --panel-2: #182631;
+  --line: #22333f;
+  --text: #e8f0f5;
+  --muted: #8ea1ae;
+  --accent: #38c6b4;
+  --accent-2: #5aa9ff;
+  --accent-ink: #04201c;
+  --good: #3ddc97;
+  --warn: #f2b84b;
+  --danger: #ef5b5b;
+  --radius: 14px;
+  --shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 8px 24px rgba(0,0,0,.25);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  background:
+    radial-gradient(900px 500px at 85% -10%, rgba(56,198,180,.10), transparent 60%),
+    radial-gradient(700px 400px at -10% 110%, rgba(90,169,255,.08), transparent 60%),
+    var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+button, input { font: inherit; color: inherit; }
+svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Layout */
+.app { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
+aside {
+  position: sticky; top: 0; height: 100vh;
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 20px 14px; border-right: 1px solid var(--line);
+  background: rgba(11,18,23,.6); backdrop-filter: blur(8px);
+}
+.brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px; }
+.brand .logo { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-ink); }
+.brand b { display: block; font-size: 15px; letter-spacing: .2px; }
+.brand span { font-size: 12px; color: var(--muted); }
+nav { display: flex; flex-direction: column; gap: 2px; }
+nav button {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  background: none; border: 0; border-radius: 10px; padding: 10px 12px;
+  color: var(--muted); cursor: pointer; text-align: left;
+}
+nav button:hover { background: var(--panel); color: var(--text); }
+nav button.active { background: var(--panel-2); color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+nav .count { margin-left: auto; font-size: 12px; background: var(--line); border-radius: 99px; padding: 0 8px; color: var(--text); }
+.side-foot { margin-top: auto; padding: 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.side-foot .row { justify-content: space-between; }
+main { padding: 28px clamp(16px, 3vw, 40px) 120px; max-width: 1180px; width: 100%; }
+
+/* Shared */
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.grow { flex: 1; min-width: 180px; }
+.muted { color: var(--muted); }
+.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+h1 { font-size: 26px; margin: 0; letter-spacing: -.3px; }
+h2 { font-size: 15px; margin: 0; }
+.page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+.page-head p { margin: 4px 0 0; color: var(--muted); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); margin-bottom: 18px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.card-head h2 { display: flex; align-items: center; gap: 8px; }
+section { display: none; }
+section.active { display: block; animation: rise .18s ease; }
+@keyframes rise { from { transform: translateY(4px); } to { transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+.btn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--panel-2);
+  border-radius: 10px; padding: 8px 14px; cursor: pointer; transition: background .12s, border-color .12s, transform .05s; }
+.btn:hover { border-color: #345061; background: #1d2e3a; }
+.btn:active { transform: translateY(1px); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.btn.primary:hover { background: #4fd6c4; }
+.btn.danger { background: transparent; border-color: rgba(239,91,91,.5); color: #ff8f8f; }
+.btn.danger:hover { background: rgba(239,91,91,.12); }
+.btn.ghost { background: transparent; }
+.btn.sm { padding: 5px 10px; font-size: 13px; border-radius: 8px; }
+.btn:disabled { opacity: .5; cursor: default; }
+
+input[type=text], input[type=password] {
+  width: 100%; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; outline: none;
+  transition: border-color .12s, box-shadow .12s;
+}
+input[type=text]:focus, input[type=password]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56,198,180,.15); }
+
+.switch { position: relative; display: inline-flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
+.switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.switch .track { width: 40px; height: 22px; border-radius: 99px; background: var(--line); position: relative; transition: background .15s; flex: none; }
+.switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #cfdbe3; transition: transform .15s; }
+.switch input:checked + .track { background: var(--accent); }
+.switch input:checked + .track::after { transform: translateX(18px); background: #fff; }
+.switch input:focus-visible + .track { box-shadow: 0 0 0 3px rgba(56,198,180,.3); }
+
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; font-size: 12px; background: var(--line); color: var(--muted); }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.pill.on { background: rgba(61,220,151,.12); color: var(--good); }
+.pill.on .dot { box-shadow: 0 0 0 3px rgba(61,220,151,.2); animation: pulse 2s infinite; }
+.pill.off { background: rgba(239,91,91,.12); color: #ff8f8f; }
+.pill.warn { background: rgba(242,184,75,.12); color: var(--warn); }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(61,220,151,0); } }
+
+/* Dashboard */
+.hero { display: grid; grid-template-columns: 1fr auto; gap: 18px; align-items: center;
+  background: linear-gradient(135deg, rgba(56,198,180,.14), rgba(90,169,255,.08) 60%, transparent), var(--panel); }
+.hero h1 { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.hero p { margin: 6px 0 0; color: var(--muted); }
+.hero .meta { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.hero .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.stat:has(svg.spark) { padding-bottom: 50px; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; position: relative; overflow: hidden; box-shadow: var(--shadow); }
+.stat .label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
+.stat .label svg { width: 15px; height: 15px; color: var(--accent); }
+.stat .value { font-size: 28px; font-weight: 650; margin-top: 6px; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
+.stat .value small { font-size: 14px; color: var(--muted); font-weight: 500; margin-left: 2px; }
+.stat .bar { height: 6px; border-radius: 99px; background: var(--line); margin-top: 10px; overflow: hidden; }
+.stat .bar span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-radius: 99px; transition: width .4s; }
+.stat svg.spark { position: absolute; right: 0; bottom: 0; width: 100%; height: 46px; opacity: .9; }
+.two { display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; }
+
+/* Players */
+.plist { display: grid; gap: 10px; }
+.player { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; padding: 12px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); }
+.player.compact { padding: 8px 10px; gap: 10px; }
+.player.compact .avatar { width: 32px; height: 32px; border-radius: 9px; font-size: 12px; }
+.avatar { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-weight: 700; color: var(--accent-ink); }
+.player .name { font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.player .sub { color: var(--muted); font-size: 12px; display: flex; gap: 12px; flex-wrap: wrap; margin-top: 2px; }
+.badge { font-size: 11px; padding: 1px 8px; border-radius: 99px; background: var(--line); color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+.badge.steam { background: rgba(90,169,255,.15); color: #8cc4ff; }
+.badge.xbox { background: rgba(61,220,151,.15); color: var(--good); }
+.badge.ps { background: rgba(120,140,255,.18); color: #a9b5ff; }
+.badge.ok { background: rgba(56,198,180,.15); color: var(--accent); }
+.badge.no { background: rgba(242,184,75,.15); color: var(--warn); }
+.empty { text-align: center; padding: 28px 12px; color: var(--muted); border: 1px dashed var(--line); border-radius: 12px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; }
+tr:last-child td { border-bottom: 0; }
+.table-wrap { overflow-x: auto; }
+
+/* Settings */
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+.chip { border: 1px solid var(--line); background: var(--panel); border-radius: 99px; padding: 6px 12px; cursor: pointer; color: var(--muted); }
+.chip.active { background: var(--panel-2); color: var(--text); border-color: var(--accent); }
+.sgroup h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 12px; }
+.sgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+.setting { background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.setting.dirty { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56,198,180,.25); }
+.setting .top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.setting .lbl { font-weight: 550; }
+.setting .key { color: var(--muted); }
+.savebar { position: fixed; left: 50%; bottom: 20px; transform: translate(-50%, 150%); transition: transform .2s;
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 18px; border-radius: 14px;
+  background: #1a2a35; border: 1px solid #2c4352; box-shadow: 0 12px 32px rgba(0,0,0,.45); z-index: 20; max-width: calc(100% - 32px); flex-wrap: wrap; }
+.savebar.show { transform: translate(-50%, 0); }
+
+/* Mods */
+.drop { border: 2px dashed #2c4352; border-radius: var(--radius); padding: 34px 16px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
+.drop:hover, .drop.over { border-color: var(--accent); background: rgba(56,198,180,.06); }
+.drop svg { width: 34px; height: 34px; color: var(--accent); }
+.drop b { display: block; margin-top: 8px; font-size: 15px; }
+.mods { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.mod { background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.mod .top { display: flex; justify-content: space-between; gap: 10px; }
+.mod .title { font-weight: 600; }
+
+#toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 30; max-width: min(380px, calc(100% - 36px)); }
+.toast { background: #1a2a35; border: 1px solid #2c4352; border-left: 3px solid var(--accent); border-radius: 10px; padding: 10px 14px; box-shadow: 0 10px 28px rgba(0,0,0,.4); animation: fade .15s ease; }
+.toast.err { border-left-color: var(--danger); }
+
+@media (max-width: 860px) {
+  .app { grid-template-columns: 1fr; }
+  aside { position: sticky; top: 0; height: auto; z-index: 10; flex-direction: row; align-items: center; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .brand { padding: 0 8px 0 0; }
+  .brand span, .side-foot { display: none; }
+  nav { flex-direction: row; }
+  nav button { padding: 8px 10px; white-space: nowrap; }
+  nav button.active { box-shadow: inset 0 -2px 0 var(--accent); }
+  nav .count { display: none; }
+  main { padding-top: 20px; }
+  .hero, .two { grid-template-columns: 1fr; }
+  .hero .actions { justify-content: flex-start; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1"/><path d="M16 4a4 4 0 0 1 0 8"/><path d="M22 21v-1a6 6 0 0 0-4-5.6"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+  <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v6h8V3M7 21v-7h10v7"/></symbol>
+  <symbol id="i-mega" viewBox="0 0 24 24"><path d="M3 11v2a1 1 0 0 0 1 1h3l6 5V5L7 10H4a1 1 0 0 0-1 1z"/><path d="M17 8a5 5 0 0 1 0 8"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3 8 4-16 3 8h4"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-tent" viewBox="0 0 24 24"><path d="M3 20 12 4l9 16z"/><path d="M12 4v16M9 20l3-6 3 6"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a9 9 0 1 1 16 0"/><path d="m12 13 4-5"/></symbol>
+</svg>
+
+<div class="app">
+  <aside>
+    <div class="brand">
+      <div class="logo"><svg class="i"><use href="#i-activity"/></svg></div>
+      <div><b id="brandName">Palworld</b><span>Server panel</span></div>
+    </div>
+    <nav>
+      <button data-tab="dash" class="active"><svg class="i"><use href="#i-home"/></svg>Dashboard</button>
+      <button data-tab="players"><svg class="i"><use href="#i-users"/></svg>Players<span class="count" id="navPlayers">0</span></button>
+      <button data-tab="settings"><svg class="i"><use href="#i-sliders"/></svg>Settings</button>
+      <button data-tab="mods"><svg class="i"><use href="#i-puzzle"/></svg>Mods<span class="count" id="navMods">0</span></button>
+    </nav>
+    <div class="side-foot">
+      <div class="row"><span>Status</span><span id="sideState">…</span></div>
+      <div class="row"><span>Version</span><span id="sideVersion">—</span></div>
+    </div>
+  </aside>
+
+  <main>
+    <!-- Dashboard -->
+    <section id="dash" class="active">
+      <div class="card hero">
+        <div>
+          <h1><span id="srvName">Palworld Server</span> <span id="state" class="pill"><span class="dot"></span><span>…</span></span></h1>
+          <p id="srvDesc"></p>
+          <div class="meta" id="srvMeta"></div>
+        </div>
+        <div class="actions">
+          <button class="btn primary" data-act="start"><svg class="i"><use href="#i-play"/></svg>Start</button>
+          <button class="btn" data-act="restart"><svg class="i"><use href="#i-restart"/></svg>Restart</button>
+          <button class="btn danger" data-act="stop"><svg class="i"><use href="#i-stop"/></svg>Stop</button>
+          <button class="btn ghost" id="saveWorld"><svg class="i"><use href="#i-save"/></svg>Save world</button>
+        </div>
+      </div>
+
+      <div class="stats" id="stats"></div>
+
+      <div class="two">
+        <div class="card">
+          <div class="card-head"><h2><svg class="i"><use href="#i-mega"/></svg>Announce</h2></div>
+          <div class="row"><input type="text" id="announceMsg" class="grow" placeholder="Message to everyone online"><button class="btn primary" id="announce">Send</button></div>
+          <p class="muted" style="margin:10px 0 0">Stop and Restart save the world first and warn players 5 seconds ahead.</p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2><svg class="i"><use href="#i-users"/></svg>Online now</h2><button class="btn sm ghost" data-goto="players">Manage</button></div>
+          <div id="dashPlayers" class="plist"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Players -->
+    <section id="players">
+      <div class="page-head"><div><h1>Players</h1><p>Kick, ban, and decide who is allowed in.</p></div></div>
+      <div class="card">
+        <div class="card-head"><h2><svg class="i"><use href="#i-users"/></svg>Online <span class="muted" id="pcount"></span></h2></div>
+        <div id="plist" class="plist"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2><svg class="i"><use href="#i-shield"/></svg>Allow list</h2>
+          <label class="switch"><input type="checkbox" id="allowEnforce"><span class="track"></span><span>Kick anyone not on the list</span></label>
+        </div>
+        <p class="muted" style="margin-top:0">Approve yourself and your friends while this is off, then turn it on. Unapproved players are kicked within about 10 seconds and listed under "Recently blocked" for one-click approval.</p>
+        <div id="blockedWrap" style="display:none;margin-bottom:16px">
+          <h2 style="margin-bottom:8px">Recently blocked</h2>
+          <div class="table-wrap"><table><thead><tr><th>Name</th><th>User ID</th><th>When</th><th></th></tr></thead><tbody id="btable"></tbody></table></div>
+        </div>
+        <h2 style="margin-bottom:8px">Approved <span class="muted" id="acount"></span></h2>
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>User ID</th><th>Added</th><th></th></tr></thead><tbody id="atable"></tbody></table></div>
+        <div class="row" style="margin-top:14px">
+          <input type="text" id="addName" placeholder="Name" style="max-width:200px">
+          <input type="text" id="addId" class="grow" placeholder="User ID, e.g. steam_7656119…">
+          <button class="btn" id="addAllow">Add</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Unban</h2></div>
+        <div class="row"><input type="text" id="unbanId" class="grow" placeholder="User ID, e.g. steam_7656119…"><button class="btn" id="unban">Unban</button></div>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section id="settings">
+      <div class="page-head">
+        <div><h1>Settings</h1><p>Saving restarts a running server so the new values take effect.</p></div>
+        <div style="min-width:min(320px,100%)"><input type="text" id="sFilter" placeholder="Search settings…"></div>
+      </div>
+      <div class="chips" id="chips"></div>
+      <div id="sForm"></div>
+    </section>
+
+    <!-- Mods -->
+    <section id="mods">
+      <div class="page-head">
+        <div><h1>Mods</h1><p>Server-side mods from Info.json packages. Changes apply after a restart.</p></div>
+        <div class="row">
+          <label class="switch"><input type="checkbox" id="modsGlobal"><span class="track"></span><span>Mods enabled</span></label>
+          <button class="btn primary" data-act="restart"><svg class="i"><use href="#i-restart"/></svg>Restart to apply</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="drop" id="drop">
+          <svg class="i"><use href="#i-upload"/></svg>
+          <b>Drop mod .zip files here</b>
+          <span class="muted">or click to choose. Each zip needs an Info.json; only mods marked IsServer run on a dedicated server.</span>
+          <input type="file" id="file" accept=".zip" multiple hidden>
+        </div>
+      </div>
+      <div class="mods" id="mlist"></div>
+    </section>
+  </main>
+</div>
+
+<div class="savebar" id="savebar">
+  <span id="dirtyText">Unsaved changes</span>
+  <button class="btn ghost sm" id="sDiscard">Discard</button>
+  <button class="btn primary sm" id="sSave"><svg class="i"><use href="#i-save"/></svg>Save &amp; apply</button>
+</div>
+<div id="toasts"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const DEMO = new URLSearchParams(location.search).has('demo');
+const SECRET = /password/i;
+const fpsHistory = [];
+
+// ---------- helpers ----------
+function toast(msg, err) {
+  const t = el('div', { className: 'toast' + (err ? ' err' : ''), textContent: msg });
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), err ? 7000 : 4000);
+}
+
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  Object.assign(e, props || {});
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+
+function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('class', 'i');
+  const u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  u.setAttribute('href', '#i-' + name);
+  s.append(u);
+  return s;
+}
+
+function busy(btn, p) { btn.disabled = true; return p.finally(() => btn.disabled = false); }
+const fail = e => toast(e.message, true);
+
+async function api(path, body, raw) {
+  if (DEMO) return demoApi(path, body);
+  const o = { method: (body === undefined && !raw) ? 'GET' : 'POST', headers: { 'X-Panel': '1' } };
+  if (raw) { o.body = raw.data; o.headers['Content-Type'] = 'application/octet-stream'; }
+  else if (body !== undefined) { o.body = JSON.stringify(body); o.headers['Content-Type'] = 'application/json'; }
+  const r = await fetch(path, o);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+function platform(userId) {
+  const p = (userId || '').split('_')[0].toLowerCase();
+  if (p.startsWith('steam')) return ['Steam', 'steam'];
+  if (p.startsWith('xbox') || p.startsWith('xbl')) return ['Xbox', 'xbox'];
+  if (p.startsWith('ps') || p.startsWith('psn')) return ['PlayStation', 'ps'];
+  return [p || 'Unknown', ''];
+}
+
+function avatar(name) {
+  let h = 0;
+  for (const c of name || '?') h = (h * 31 + c.charCodeAt(0)) % 360;
+  return el('div', { className: 'avatar', textContent: (name || '?').slice(0, 2).toUpperCase(),
+    style: `background:linear-gradient(135deg,hsl(${h} 65% 62%),hsl(${(h + 40) % 360} 70% 52%))` });
+}
+
+function humanize(key) {
+  return key.replace(/^b(?=[A-Z])/, '').replace(/_/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/^Is (?=\S)/, '')
+    .replace(/^./, c => c.toUpperCase()).replace(/ (\w)/g, (m, c) => ' ' + c.toLowerCase())
+    .replace(/\b(pvp|ip|api|rest|rcon|url|exp|hp|id)\b/gi, m => m.toUpperCase());
+}
+
+function spark(values, max) {
+  const w = 200, h = 46, n = values.length;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'spark');
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  if (n < 2) return svg;
+  const top = Math.max(max, ...values) * 1.1;
+  const pts = values.map((v, i) => [i / (n - 1) * w, h - (v / top) * (h - 4) - 2]);
+  const line = pts.map(p => p.join(',')).join(' ');
+  svg.innerHTML = `<defs><linearGradient id="sg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#38c6b4" stop-opacity=".35"/><stop offset="1" stop-color="#38c6b4" stop-opacity="0"/></linearGradient></defs>
+    <polygon points="0,${h} ${line} ${w},${h}" fill="url(#sg)"/><polyline points="${line}" fill="none" stroke="#38c6b4" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+  return svg;
+}
+
+// ---------- navigation ----------
+function show(tab) {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x.dataset.tab === tab));
+  document.querySelectorAll('section').forEach(x => x.classList.toggle('active', x.id === tab));
+  if (tab !== 'settings') $('#savebar').classList.remove('show');
+  load(tab);
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.tab));
+document.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => show(b.dataset.goto));
+
+// ---------- dashboard ----------
+function stat(label, iconName, value, unit, extra) {
+  const v = el('div', { className: 'value' }, String(value));
+  if (unit) v.append(el('small', { textContent: unit }));
+  return el('div', { className: 'stat' }, el('div', { className: 'label' }, icon(iconName), label), v, extra);
+}
+
+async function loadStatus() {
+  try {
+    const s = await api('/api/status');
+    const info = s.info || {}, m = s.metrics || {};
+    const st = $('#state');
+    st.className = 'pill ' + (s.running ? (s.apiError ? 'warn' : 'on') : 'off');
+    st.lastChild.textContent = s.running ? (s.apiError ? 'API unreachable' : 'Online') : 'Offline';
+    $('#sideState').textContent = s.running ? 'Online' : 'Offline';
+    $('#sideState').style.color = s.running ? 'var(--good)' : '#ff8f8f';
+    if (info.servername) { $('#srvName').textContent = info.servername; $('#brandName').textContent = info.servername; document.title = info.servername + ' · Palworld Panel'; }
+    $('#srvDesc').textContent = info.description || (s.running ? '' : 'The server is stopped.');
+    $('#sideVersion').textContent = info.version || '—';
+    const meta = $('#srvMeta');
+    meta.replaceChildren();
+    if (info.version) meta.append(el('span', { className: 'pill', textContent: info.version }));
+    if (s.running && s.uptime) meta.append(el('span', { className: 'pill', textContent: 'Up ' + s.uptime }));
+    if (s.apiError) meta.append(el('span', { className: 'pill warn', textContent: s.apiError }));
+
+    if (m.serverfps != null) { fpsHistory.push(m.serverfps); if (fpsHistory.length > 40) fpsHistory.shift(); }
+    $('#navPlayers').textContent = m.currentplayernum ?? 0;
+    const stats = $('#stats');
+    stats.replaceChildren();
+    if (!s.running) { stats.append(stat('Server', 'activity', 'Offline')); return; }
+    const pct = m.maxplayernum ? Math.round(100 * (m.currentplayernum || 0) / m.maxplayernum) : 0;
+    stats.append(
+      stat('Players', 'users', m.currentplayernum ?? '—', m.maxplayernum ? ' / ' + m.maxplayernum : '',
+        el('div', { className: 'bar' }, el('span', { style: `width:${pct}%` }))),
+      stat('Server FPS', 'gauge', m.serverfps ?? '—', '', spark(fpsHistory, 60)),
+      stat('Frame time', 'activity', m.serverframetime != null ? m.serverframetime.toFixed(1) : '—', ' ms'),
+      stat('Memory', 'cpu', s.memMB != null ? (s.memMB / 1024).toFixed(1) : '—', ' GB'),
+      stat('In-game day', 'sun', m.days ?? '—'),
+      stat('Bases', 'tent', m.basecampnum ?? '—'));
+  } catch (e) { fail(e); }
+}
+
+document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
+  const act = b.dataset.act;
+  if (act !== 'start' && !confirm(`${act[0].toUpperCase() + act.slice(1)} the server? Players will be disconnected.`)) return;
+  toast(act === 'start' ? 'Starting…' : act === 'stop' ? 'Stopping… (up to a minute)' : 'Restarting… (up to a minute)');
+  busy(b, api('/api/server/' + act, {}).then(r => { toast(r.message); setTimeout(loadStatus, 2000); }).catch(fail));
+});
+$('#saveWorld').onclick = e => busy(e.currentTarget, api('/api/save', {}).then(() => toast('World saved')).catch(fail));
+$('#announce').onclick = e => {
+  const m = $('#announceMsg').value.trim();
+  if (!m) return;
+  busy(e.currentTarget, api('/api/announce', { message: m }).then(() => { toast('Sent'); $('#announceMsg').value = ''; }).catch(fail));
+};
+$('#announceMsg').onkeydown = e => { if (e.key === 'Enter') $('#announce').click(); };
+
+// ---------- players ----------
+function playerRow(pl, actions) {
+  const compact = !actions;
+  const [plat, cls] = platform(pl.userId);
+  const sub = el('div', { className: 'sub' },
+    el('span', { textContent: 'Lv ' + pl.level }), el('span', { textContent: Math.round(pl.ping) + ' ms' }),
+    compact ? null : el('span', { className: 'mono', textContent: pl.userId }));
+  const name = el('div', { className: 'name' }, pl.name, el('span', { className: 'badge ' + cls, textContent: plat }),
+    compact || pl.allowed === undefined ? null : el('span', { className: 'badge ' + (pl.allowed ? 'ok' : 'no'), textContent: pl.allowed ? 'Approved' : 'Not approved' }));
+  return el('div', { className: 'player' + (compact ? ' compact' : '') }, avatar(pl.name), el('div', {}, name, sub), actions || el('span'));
+}
+
+async function loadPlayers() {
+  try {
+    const p = await api('/api/players');
+    const list = $('#plist'), dash = $('#dashPlayers');
+    list.replaceChildren(); dash.replaceChildren();
+    $('#pcount').textContent = '(' + p.players.length + ')';
+    $('#navPlayers').textContent = p.players.length;
+    for (const pl of p.players) {
+      const allow = el('button', { className: 'btn sm' + (pl.allowed ? '' : ' primary'), textContent: pl.allowed ? 'Revoke' : 'Approve' });
+      allow.onclick = () => pl.allowed ? revoke(pl.userId, pl.name, allow) : approve(pl.userId, pl.name, allow);
+      const kick = el('button', { className: 'btn sm', textContent: 'Kick' });
+      const ban = el('button', { className: 'btn sm danger', textContent: 'Ban' });
+      kick.onclick = () => modPlayer('kick', pl, kick);
+      ban.onclick = () => modPlayer('ban', pl, ban);
+      list.append(playerRow(pl, el('div', { className: 'row' }, allow, kick, ban)));
+      dash.append(playerRow(pl));
+    }
+    if (!p.players.length) {
+      list.append(el('div', { className: 'empty', textContent: p.error || 'No one is online right now.' }));
+      dash.append(el('div', { className: 'empty', textContent: p.error || 'No one is online right now.' }));
+    }
+  } catch (e) { fail(e); }
+}
+
+function modPlayer(act, pl, btn) {
+  if (!confirm(`${act === 'ban' ? 'Ban' : 'Kick'} ${pl.name}?`)) return;
+  const message = prompt('Message shown to the player (optional)', '');
+  if (message === null) return;
+  busy(btn, api('/api/' + act, { userid: pl.userId, message }).then(() => { toast(`${pl.name}: ${act} done`); loadPlayers(); }).catch(fail));
+}
+
+$('#unban').onclick = e => {
+  const id = $('#unbanId').value.trim();
+  if (!id) return;
+  busy(e.currentTarget, api('/api/unban', { userid: id }).then(() => toast('Unbanned ' + id)).catch(fail));
+};
+
+// ---------- allow list ----------
+async function loadAllow() {
+  try {
+    const a = await api('/api/allow');
+    $('#allowEnforce').checked = a.enforce;
+    $('#acount').textContent = '(' + a.players.length + ')';
+    const at = $('#atable');
+    at.replaceChildren();
+    for (const p of a.players) {
+      const rm = el('button', { className: 'btn sm', textContent: 'Remove' });
+      rm.onclick = () => revoke(p.userId, p.name, rm);
+      at.append(el('tr', {}, el('td', { textContent: p.name || '—' }), el('td', { className: 'mono', textContent: p.userId }), el('td', { className: 'muted', textContent: p.added || '' }), el('td', {}, rm)));
+    }
+    if (!a.players.length) at.append(el('tr', {}, el('td', { colSpan: 4, className: 'muted', textContent: 'No one approved yet.' })));
+    const bt = $('#btable');
+    bt.replaceChildren();
+    $('#blockedWrap').style.display = a.blocked.length ? 'block' : 'none';
+    for (const p of a.blocked) {
+      const ok = el('button', { className: 'btn sm primary', textContent: 'Approve' });
+      ok.onclick = () => approve(p.userId, p.name, ok);
+      bt.append(el('tr', {}, el('td', { textContent: p.name }), el('td', { className: 'mono', textContent: p.userId }), el('td', { className: 'muted', textContent: p.at }), el('td', {}, ok)));
+    }
+  } catch (e) { fail(e); }
+}
+
+function approve(userId, name, btn) {
+  busy(btn, api('/api/allow/add', { userId, name }).then(() => { toast(name + ' approved'); loadPlayers(); loadAllow(); }).catch(fail));
+}
+
+function revoke(userId, name, btn) {
+  if (!confirm(`Remove ${name || userId} from the allow list?`)) return;
+  busy(btn, api('/api/allow/remove', { userId }).then(() => { toast((name || userId) + ' removed'); loadPlayers(); loadAllow(); }).catch(fail));
+}
+
+$('#allowEnforce').onchange = e => {
+  const on = e.target.checked;
+  if (on && !confirm('Kick everyone who is not on the allow list? Make sure you approved yourself.')) { e.target.checked = false; return; }
+  api('/api/allow/enforce', { enabled: on }).then(() => toast(on ? 'Allow list is on' : 'Allow list is off')).catch(x => { e.target.checked = !on; fail(x); });
+};
+
+$('#addAllow').onclick = e => {
+  const id = $('#addId').value.trim();
+  if (!id) return;
+  busy(e.currentTarget, api('/api/allow/add', { userId: id, name: $('#addName').value.trim() }).then(() => {
+    toast('Added'); $('#addId').value = ''; $('#addName').value = ''; loadAllow();
+  }).catch(fail));
+};
+
+// ---------- settings ----------
+const GROUPS = [
+  ['Server', /^(ServerName|ServerDescription|ServerPassword|AdminPassword|ServerPlayerMaxNum|PublicIP|PublicPort|Region|bUseAuth|BanListURL|CrossplayPlatforms|AllowConnectPlatform|RCON|RESTAPI|bShowPlayerList|bIsShowJoinLeftMessage|LogFormatType|bAllowClientMod|AutoSaveSpan|bIsUseBackupSaveData|ChatPostLimitPerMinute|ServerReplicate)/],
+  ['Rates', /Rate$/],
+  ['Combat & PvP', /(PvP|Damage|Death|Hardcore|Invader|FriendlyFire|Raid|Penalty|bIsMultiplay|Revive|Respawn|DropItemAtPlayerDeath|Defense|Attack)/i],
+  ['Bases & guilds', /(BaseCamp|Guild|Build|Building|Coop|Supply|Workers?)/],
+  ['Items & world', /(Item|Drop|Collection|Egg|Equipment|Enemy|Fast|Palbox|Meteor|Day|Night|Weight|Stat_|Hunger|Stamina|Fishing|Oil|ExpRate)/i],
+];
+let settings = [], original = {}, activeGroup = 'All';
+
+function groupOf(key) {
+  for (const [name, re] of GROUPS) if (re.test(key)) return name;
+  return 'Other';
+}
+
+async function loadSettings() {
+  try {
+    settings = (await api('/api/settings')).settings;
+    original = Object.fromEntries(settings.map(s => [s.key, String(s.value)]));
+    renderChips(); renderSettings(); updateDirty();
+  } catch (e) { fail(e); }
+}
+
+function renderChips() {
+  const names = ['All', ...GROUPS.map(g => g[0]), 'Other'].filter(n => n === 'All' || settings.some(s => groupOf(s.key) === n));
+  const c = $('#chips');
+  c.replaceChildren();
+  for (const n of names) {
+    const chip = el('button', { className: 'chip' + (n === activeGroup ? ' active' : ''), textContent: n });
+    chip.onclick = () => { activeGroup = n; renderChips(); renderSettings(); };
+    c.append(chip);
+  }
+}
+
+function renderSettings() {
+  const f = $('#sForm');
+  f.replaceChildren();
+  const q = $('#sFilter').value.toLowerCase();
+  const groups = {};
+  for (const s of settings) {
+    const g = groupOf(s.key);
+    if (activeGroup !== 'All' && g !== activeGroup) continue;
+    if (q && !s.key.toLowerCase().includes(q) && !humanize(s.key).toLowerCase().includes(q)) continue;
+    (groups[g] ||= []).push(s);
+  }
+  for (const [g, items] of Object.entries(groups)) {
+    const grid = el('div', { className: 'sgrid' });
+    for (const s of items) grid.append(settingCard(s));
+    f.append(el('div', { className: 'card sgroup' }, el('h3', { textContent: g }), grid));
+  }
+  if (!f.children.length) f.append(el('div', { className: 'empty', textContent: 'No settings match.' }));
+}
+
+function settingCard(s) {
+  const card = el('div', { className: 'setting' });
+  const mark = () => card.classList.toggle('dirty', String(s.value) !== original[s.key]);
+  const label = el('div', {}, el('div', { className: 'lbl', textContent: humanize(s.key) }), el('div', { className: 'key mono', textContent: s.key }));
+  if (s.type === 'bool') {
+    const inp = el('input', { type: 'checkbox', checked: s.value });
+    inp.onchange = () => { s.value = inp.checked; mark(); updateDirty(); };
+    card.append(el('div', { className: 'top' }, label, el('label', { className: 'switch' }, inp, el('span', { className: 'track' }))));
+  } else {
+    const inp = el('input', { type: SECRET.test(s.key) ? 'password' : 'text', value: s.value });
+    if (s.type === 'number') inp.inputMode = 'decimal';
+    inp.oninput = () => { s.value = inp.value; mark(); updateDirty(); };
+    card.append(label, inp);
+  }
+  mark();
+  return card;
+}
+
+function updateDirty() {
+  const n = settings.filter(s => String(s.value) !== original[s.key]).length;
+  $('#dirtyText').textContent = n + ' unsaved change' + (n === 1 ? '' : 's');
+  $('#savebar').classList.toggle('show', n > 0 && $('#settings').classList.contains('active'));
+}
+
+$('#sFilter').oninput = renderSettings;
+$('#sDiscard').onclick = loadSettings;
+$('#sSave').onclick = e => {
+  if (!confirm('Save settings? A running server will be restarted.')) return;
+  toast('Saving… (up to a minute if the server is running)');
+  busy(e.currentTarget, api('/api/settings', { items: settings }).then(r => { toast(r.message); loadSettings(); loadStatus(); }).catch(fail));
+};
+
+// ---------- mods ----------
+async function loadMods() {
+  try {
+    const m = await api('/api/mods');
+    $('#modsGlobal').checked = m.globalEnabled;
+    $('#navMods').textContent = m.mods.length;
+    const list = $('#mlist');
+    list.replaceChildren();
+    for (const md of m.mods) {
+      const cb = el('input', { type: 'checkbox', checked: md.enabled });
+      cb.onchange = () => api('/api/mods/toggle', { packageName: md.packageName, enabled: cb.checked })
+        .then(() => toast('Saved. Restart to apply.'))
+        .catch(e => { cb.checked = !cb.checked; fail(e); });
+      const del = el('button', { className: 'btn sm danger', textContent: 'Remove' });
+      del.onclick = () => {
+        if (confirm('Remove ' + md.name + '?'))
+          busy(del, api('/api/mods/delete', { packageName: md.packageName }).then(() => { toast('Removed. Restart to apply.'); loadMods(); }).catch(fail));
+      };
+      list.append(el('div', { className: 'mod' },
+        el('div', { className: 'top' },
+          el('div', {}, el('div', { className: 'title', textContent: md.name }), el('div', { className: 'mono muted', textContent: md.packageName })),
+          el('label', { className: 'switch' }, cb, el('span', { className: 'track' }))),
+        el('div', { className: 'row' },
+          el('span', { className: 'badge', textContent: 'v' + (md.version || '?') }),
+          md.author ? el('span', { className: 'badge', textContent: md.author }) : null,
+          el('span', { className: 'badge ' + (md.isServer ? 'ok' : 'no'), textContent: md.isServer ? 'Server mod' : 'Not marked IsServer' })),
+        el('div', { className: 'row', style: 'justify-content:flex-end' }, del)));
+    }
+    if (!m.mods.length) list.append(el('div', { className: 'empty', style: 'grid-column:1/-1', textContent: 'No mods installed yet.' }));
+  } catch (e) { fail(e); }
+}
+
+$('#modsGlobal').onchange = e => api('/api/mods/global', { enabled: e.target.checked }).then(() => toast('Saved. Restart to apply.')).catch(fail);
+
+const drop = $('#drop'), file = $('#file');
+drop.onclick = () => file.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); upload(e.dataTransfer.files); };
+file.onchange = () => { upload(file.files); file.value = ''; };
+
+async function upload(files) {
+  for (const f of files) {
+    if (!f.name.toLowerCase().endsWith('.zip')) { toast(f.name + ' is not a .zip', true); continue; }
+    toast('Uploading ' + f.name + '…');
+    try { const r = await api('/api/mods/upload', undefined, { data: f }); toast(r.message, !r.mod.isServer); }
+    catch (e) { toast(f.name + ': ' + e.message, true); }
+  }
+  loadMods();
+}
+
+// ---------- demo data (open with ?demo) ----------
+function demoApi(path, body) {
+  const d = window.__demo ||= {
+    players: [
+      { name: 'TamerTom', level: 34, ping: 18, userId: 'steam_76561198000000001', allowed: true },
+      { name: 'Lamball Larry', level: 21, ping: 52, userId: 'xbox_2535400000000002', allowed: true },
+      { name: 'PenkingPat', level: 12, ping: 77, userId: 'ps_000000000000003', allowed: false },
+    ],
+    allow: { enforce: true, players: [
+      { name: 'TamerTom', userId: 'steam_76561198000000001', added: '2026-10-22' },
+      { name: 'Lamball Larry', userId: 'xbox_2535400000000002', added: '2026-10-22' } ],
+      blocked: [{ name: 'RandoRaider', userId: 'steam_76561198000000999', at: '2026-10-22 19:41' }] },
+    mods: { globalEnabled: true, mods: [
+      { name: 'Better Bases', packageName: 'BetterBases', version: '1.2.0', author: 'pal-dev', isServer: true, enabled: true },
+      { name: 'Fast Travel Anywhere', packageName: 'FastTravelAnywhere', version: '0.9.1', author: 'wanderer', isServer: true, enabled: false },
+      { name: 'Pretty HUD', packageName: 'PrettyHUD', version: '2.0.0', author: '', isServer: false, enabled: false } ] },
+    settings: [
+      ['ServerName', 'string', 'PalBeans'], ['ServerDescription', 'string', "Bean's Palworld Server"], ['ServerPassword', 'string', 'hunter22'],
+      ['ServerPlayerMaxNum', 'number', '16'], ['PublicPort', 'number', '8211'], ['CrossplayPlatforms', 'raw', '(Steam,Xbox,PS5)'],
+      ['ExpRate', 'number', '1.500000'], ['PalCaptureRate', 'number', '1.250000'], ['PalSpawnNumRate', 'number', '1.000000'],
+      ['DayTimeSpeedRate', 'number', '1.000000'], ['bIsPvP', 'bool', false], ['bEnableFriendlyFire', 'bool', false],
+      ['DeathPenalty', 'raw', 'Item'], ['bEnableInvaderEnemy', 'bool', true], ['BaseCampMaxNumInGuild', 'number', '4'],
+      ['BaseCampWorkerMaxNum', 'number', '20'], ['PalEggDefaultHatchingTime', 'number', '2.000000'], ['DropItemMaxNum', 'number', '3000'],
+      ['bIsUseBackupSaveData', 'bool', true], ['AutoSaveSpan', 'number', '30.000000'],
+    ].map(([key, type, value]) => ({ key, type, value })),
+  };
+  const ok = Promise.resolve({ ok: true, message: 'Demo mode: nothing was changed.' });
+  switch (path) {
+    case '/api/status': {
+      const fps = 112 + Math.round(Math.random() * 8);
+      return Promise.resolve({ running: true, memMB: 6420, uptime: '0d 5h 12m',
+        info: { version: 'v1.0.5.102999', servername: 'PalBeans', description: "Bean's Palworld Server" },
+        metrics: { currentplayernum: 3, maxplayernum: 16, serverfps: fps, serverframetime: 1000 / fps, days: 27, basecampnum: 5 } });
+    }
+    case '/api/players': return Promise.resolve({ players: d.players });
+    case '/api/allow': return Promise.resolve(d.allow);
+    case '/api/mods': return Promise.resolve(d.mods);
+    case '/api/settings': return body === undefined ? Promise.resolve({ settings: d.settings }) : ok;
+    default: return ok;
+  }
+}
+
+// ---------- boot ----------
+function load(tab) {
+  const hasEdits = () => settings.some(s => String(s.value) !== original[s.key]);
+  ({
+    dash: () => { loadStatus(); loadPlayers(); },
+    players: () => { loadPlayers(); loadAllow(); },
+    settings: () => hasEdits() ? updateDirty() : loadSettings(),
+    mods: loadMods,
+  })[tab]();
+}
+if (DEMO) for (let i = 0; i < 24; i++) fpsHistory.push(110 + Math.round(Math.random() * 10));
+load('dash');
+loadMods();
+setInterval(() => {
+  loadStatus();
+  if ($('#dash').classList.contains('active')) loadPlayers();
+  if ($('#players').classList.contains('active')) { loadPlayers(); loadAllow(); }
+}, 10000);
+</script>
+</body>
+</html>

@@ -1,0 +1,85 @@
+# Palworld Panel
+
+A self-hosted web panel for a Windows Palworld dedicated server. It is one PowerShell script and one HTML page, with nothing else to install.
+
+![Dashboard](docs/dashboard.jpg)
+
+## Features
+
+- **Dashboard:** start, stop, and restart (graceful: saves the world and warns players first), save the world, announce to everyone, and live server FPS, frame time, memory, player count, in-game day, and base count.
+- **Players:** online list with platform badges, kick and ban with a message, and unban by user ID.
+- **Allow list:** Palworld has no whitelist, so the panel checks the player list every 10 seconds and kicks anyone not approved. Blocked players show up for one-click approval.
+- **Settings:** every `PalWorldSettings.ini` option as a form, grouped and searchable. Saving stops the server, writes the file (with a `.bak` copy), and starts it again.
+- **Mods:** drag-and-drop `.zip` upload. The panel reads `Info.json`, installs to `Mods\Workshop\<PackageName>`, flags mods not marked `IsServer`, and has per-mod and global on/off switches (`PalModSettings.ini`).
+
+| Players & allow list | Settings | Mods |
+|---|---|---|
+| ![Players](docs/players.jpg) | ![Settings](docs/settings.jpg) | ![Mods](docs/mods.jpg) |
+
+## Requirements
+
+- Windows with the Palworld Dedicated Server (Steam app 2394010) installed.
+- The server runs from a scheduled task named `PalworldServer` (the panel starts and stops it by that name).
+- In `PalWorldSettings.ini`, set `RESTAPIEnabled=True` and an `AdminPassword`.
+
+## Install
+
+From an elevated PowerShell in this folder:
+
+```powershell
+.\install.ps1
+```
+
+This copies the panel to `C:\PalPanel`, registers a `PalworldPanel` startup task that runs as SYSTEM, opens TCP 8080 on the **Private** firewall profile (Tailscale counts as Private), and blocks the REST API port (8212) from the network. Options:
+
+```powershell
+.\install.ps1 -PalDir 'D:\PalServer' -Port 9090 -FirewallProfile Private,Domain
+```
+
+Open `http://<server>:8080` and log in as **admin** with your `AdminPassword`.
+
+## Exposing it safely
+
+The panel uses HTTP basic auth. Keep it on a private network (LAN or Tailscale), or publish it through a Cloudflare Tunnel (`http://localhost:8080`) with a Cloudflare Access policy in front. Don't port-forward 8080.
+
+## Preview without a server
+
+Serve the folder and open `index.html?demo`:
+
+```powershell
+python -m http.server 8765
+```
+
+Demo mode uses sample data and never calls the API.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `server.ps1` | HTTP server, REST API proxy, settings and mod file handling, allow list enforcement |
+| `index.html` | The whole UI (no build step, no external requests) |
+| `install.ps1` | Installs the startup task and firewall rules |
+| `allowlist.json` | Created at runtime; approved players (git-ignored) |
+| `panel.log` | Created at runtime; admin actions and kicks (git-ignored) |
+
+## Server performance tweak
+
+Palworld's dedicated server is capped at about 60 FPS. These lines at the end of `Pal\Saved\Config\WindowsServer\Engine.ini` (edit with the server stopped) raised it to about 112 FPS on a 4-core VM:
+
+```ini
+[/Script/OnlineSubsystemUtils.IpNetDriver]
+NetServerMaxTickRate=120
+LanServerMaxTickRate=120
+MaxClientRate=104857600
+MaxInternetClientRate=104857600
+
+[/Script/Engine.Engine]
+bUseFixedFrameRate=False
+bSmoothFrameRate=True
+SmoothedFrameRateRange=(LowerBound=(Type=Inclusive,Value=30.000000),UpperBound=(Type=Exclusive,Value=120.000000))
+NetClientTicksPerSecond=120
+
+[/Script/Engine.Player]
+ConfiguredInternetSpeed=104857600
+ConfiguredLanSpeed=104857600
+```
