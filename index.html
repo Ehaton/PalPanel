@@ -98,6 +98,9 @@ input[type=text], input[type=password], input[type=time], input[type=number] {
   transition: border-color .12s, box-shadow .12s; color-scheme: dark;
 }
 input[type=text]:focus, input[type=password]:focus, input[type=time]:focus, input[type=number]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56,198,180,.15); }
+select.role { background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; color-scheme: dark; cursor: pointer; }
+select.role:focus { outline: none; border-color: var(--accent); }
+.badge.admin { background: rgba(242,184,75,.15); color: var(--warn); }
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; }
 .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .checks { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
@@ -291,6 +294,14 @@ tr:last-child td { border-bottom: 0; }
       <div class="card">
         <div class="card-head"><h2><svg class="i"><use href="#i-users"/></svg>Online <span class="muted" id="pcount"></span></h2></div>
         <div id="plist" class="plist"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2><svg class="i"><use href="#i-shield"/></svg>Admins</h2>
+          <span id="rolesPill" class="pill"></span>
+        </div>
+        <p class="muted" style="margin-top:0">Admins get Palworld's in-game admin rights (the same as typing <span class="mono">/AdminPassword</span>) every time they join, which mods like Creative Menu check. Set a role from the online list above; players must be online once so their ID is known.</p>
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Player ID</th><th>Added</th><th></th></tr></thead><tbody id="rtable"></tbody></table></div>
       </div>
       <div class="card">
         <div class="card-head">
@@ -613,6 +624,8 @@ function playerRow(pl, actions) {
     el('span', { textContent: 'Lv ' + pl.level }), el('span', { textContent: Math.round(pl.ping) + ' ms' }),
     compact ? null : el('span', { className: 'mono', textContent: pl.userId }));
   const name = el('div', { className: 'name' }, pl.name, el('span', { className: 'badge ' + cls, textContent: plat }),
+    pl.role === 'admin' || pl.liveAdmin ? el('span', { className: 'badge admin', textContent: pl.liveAdmin ? 'Admin ✓' : 'Admin (pending)',
+      title: pl.liveAdmin ? 'Has admin rights in game right now' : 'Marked admin; waiting for the roles script to apply it' }) : null,
     compact || pl.allowed === undefined ? null : el('span', { className: 'badge ' + (pl.allowed ? 'ok' : 'no'), textContent: pl.allowed ? 'Approved' : 'Not approved' }));
   return el('div', { className: 'player' + (compact ? ' compact' : '') }, avatar(pl.name), el('div', {}, name, sub), actions || el('span'));
 }
@@ -631,7 +644,11 @@ async function loadPlayers() {
       const ban = el('button', { className: 'btn sm danger', textContent: 'Ban' });
       kick.onclick = () => modPlayer('kick', pl, kick);
       ban.onclick = () => modPlayer('ban', pl, ban);
-      list.append(playerRow(pl, el('div', { className: 'row' }, allow, kick, ban)));
+      const role = el('select', { className: 'role', title: 'Role' },
+        el('option', { value: 'player', textContent: 'Player', selected: pl.role !== 'admin' }),
+        el('option', { value: 'admin', textContent: 'Admin', selected: pl.role === 'admin' }));
+      role.onchange = () => setRole(pl.playerId, pl.userId, pl.name, role.value, role);
+      list.append(playerRow(pl, el('div', { className: 'row' }, role, allow, kick, ban)));
       dash.append(playerRow(pl));
     }
     if (!p.players.length) {
@@ -653,6 +670,34 @@ $('#unban').onclick = e => {
   if (!id) return;
   busy(e.currentTarget, api('/api/unban', { userid: id }).then(() => toast('Unbanned ' + id)).catch(fail));
 };
+
+// ---------- roles ----------
+function setRole(playerId, userId, name, role, ctl) {
+  if (role === 'admin' && !confirm(`Give ${name} admin rights? Admins can kick, ban, and use admin-only mod features.`)) { if (ctl) ctl.value = 'player'; return; }
+  if (ctl) ctl.disabled = true;
+  api('/api/roles/set', { playerId, userId, name, role })
+    .then(r => { toast(r.message); loadPlayers(); loadRoles(); })
+    .catch(fail)
+    .finally(() => { if (ctl) ctl.disabled = false; });
+}
+
+async function loadRoles() {
+  try {
+    const r = await api('/api/roles');
+    const pill = $('#rolesPill');
+    const [cls, text] = !r.ue4ss ? ['warn', 'Needs UE4SS'] : r.scriptActive ? ['on', 'Roles script running'] : r.installed ? ['warn', 'Restart once to load roles'] : ['warn', 'Not set up yet'];
+    pill.className = 'pill ' + cls;
+    pill.textContent = text;
+    const tb = $('#rtable');
+    tb.replaceChildren();
+    for (const a of r.admins) {
+      const rm = el('button', { className: 'btn sm', textContent: 'Make player' });
+      rm.onclick = () => setRole(a.playerId, a.userId, a.name, 'player');
+      tb.append(el('tr', {}, el('td', { textContent: a.name || '—' }), el('td', { className: 'mono', textContent: a.playerId }), el('td', { className: 'muted', textContent: a.added || '' }), el('td', {}, rm)));
+    }
+    if (!r.admins.length) tb.append(el('tr', {}, el('td', { colSpan: 4, className: 'muted', textContent: 'No admins yet. Pick "Admin" next to an online player.' })));
+  } catch (e) { fail(e); }
+}
 
 // ---------- allow list ----------
 async function loadAllow() {
@@ -955,9 +1000,9 @@ document.querySelectorAll('[data-job]').forEach(b => b.onclick = () => {
 function demoApi(path, body) {
   const d = window.__demo ||= {
     players: [
-      { name: 'TamerTom', level: 34, ping: 18, userId: 'steam_76561198000000001', allowed: true },
-      { name: 'Lamball Larry', level: 21, ping: 52, userId: 'xbox_2535400000000002', allowed: true },
-      { name: 'PenkingPat', level: 12, ping: 77, userId: 'ps_000000000000003', allowed: false },
+      { name: 'TamerTom', level: 34, ping: 18, userId: 'steam_76561198000000001', playerId: 'A1B2C3D4000000000000000000000000', allowed: true, role: 'admin', liveAdmin: true },
+      { name: 'Lamball Larry', level: 21, ping: 52, userId: 'xbox_2535400000000002', playerId: 'B2C3D4E5000000000000000000000000', allowed: true, role: 'player', liveAdmin: false },
+      { name: 'PenkingPat', level: 12, ping: 77, userId: 'ps_000000000000003', playerId: 'C3D4E5F6000000000000000000000000', allowed: false, role: 'player', liveAdmin: false },
     ],
     allow: { enforce: true, players: [
       { name: 'TamerTom', userId: 'steam_76561198000000001', added: '2026-10-22' },
@@ -996,6 +1041,8 @@ function demoApi(path, body) {
     }
     case '/api/players': return Promise.resolve({ players: d.players });
     case '/api/allow': return Promise.resolve(d.allow);
+    case '/api/roles': return Promise.resolve({ ue4ss: true, installed: true, scriptActive: true,
+      admins: [{ name: 'TamerTom', playerId: 'A1B2C3D4000000000000000000000000', userId: 'steam_76561198000000001', added: '2026-10-22' }] });
     case '/api/mods': return Promise.resolve(d.mods);
     case '/api/schedule':
       if (body !== undefined) return ok;
@@ -1019,7 +1066,7 @@ function load(tab) {
   const hasEdits = () => settings.some(s => String(s.value) !== original[s.key]);
   ({
     dash: () => { loadStatus(); loadPlayers(); },
-    players: () => { loadPlayers(); loadAllow(); },
+    players: () => { loadPlayers(); loadAllow(); loadRoles(); },
     settings: () => hasEdits() ? updateDirty() : loadSettings(),
     mods: loadMods,
     maint: loadMaint,
@@ -1031,7 +1078,7 @@ loadMods();
 setInterval(() => {
   loadStatus();
   if ($('#dash').classList.contains('active')) loadPlayers();
-  if ($('#players').classList.contains('active')) { loadPlayers(); loadAllow(); }
+  if ($('#players').classList.contains('active')) { loadPlayers(); loadAllow(); loadRoles(); }
   if ($('#maint').classList.contains('active')) loadMaint();
 }, 10000);
 </script>

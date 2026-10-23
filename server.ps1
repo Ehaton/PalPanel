@@ -26,6 +26,7 @@ $StateFile    = "$Root\schedule-state.json"
 $NasCredFile  = "$Root\nas.cred"
 $LockFile     = "$Root\job.lock"
 $ManualFile   = "$Root\manual-mods.json"
+$RolesFile    = "$Root\roles.json"
 $ModStore     = "$Root\mod-store"
 $Win64        = "$PalDir\Pal\Binaries\Win64"
 $Paks         = "$PalDir\Pal\Content\Paks"
@@ -117,6 +118,7 @@ function Start-PalServer {
     if (Get-ServerProc) { return }
     # Manual mod files can only be swapped while the server isn't holding them open
     try { Invoke-ManualApply } catch { Write-Log "manual mod apply failed: $($_.Exception.Message)" }
+    try { Install-RolesMod | Out-Null } catch { Write-Log "roles script install failed: $($_.Exception.Message)" }
     Start-ScheduledTask $TaskName
 }
 
@@ -457,6 +459,120 @@ function Get-Backups {
         ForEach-Object { [pscustomobject]@{ name = $_.Name; sizeMB = [math]::Round($_.Length / 1MB, 1); at = $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm') } }
 }
 
+# ---------- Player roles ----------
+# Palworld has no admin list; admin is the PalPlayerController.bAdmin flag that /AdminPassword sets.
+# A small UE4SS script (PalPanelRoles) sets that flag for players marked Admin here.
+$RolesLua = @'
+-- Managed by the Palworld panel. Grants in-game admin (the flag /AdminPassword sets)
+-- to every player whose ID is listed in admins.txt, and reports live roles in status.txt.
+local dir = "__DIR__"
+local granted = {}
+
+local function toU32(v)
+    v = math.tointeger(v) or 0
+    if v < 0 then v = v + 0x100000000 end
+    return string.format("%08X", v)
+end
+
+local function uidOf(state)
+    local g = state.PlayerUId
+    return toU32(g.A) .. toU32(g.B) .. toU32(g.C) .. toU32(g.D)
+end
+
+local function readAdmins()
+    local set = {}
+    local f = io.open(dir .. "admins.txt", "r")
+    if f then
+        for line in f:lines() do
+            local id = line:match("^%s*(%x+)%s*$")
+            if id then set[id:upper()] = true end
+        end
+        f:close()
+    end
+    return set
+end
+
+LoopAsync(5000, function()
+    local ok, err = pcall(function()
+        local admins = readAdmins()
+        local online = {}
+        for _, pc in ipairs(FindAllOf("PalPlayerController") or {}) do
+            if pc:IsValid() then
+                local state = pc.PlayerState
+                if state and state:IsValid() then
+                    local uid = uidOf(state)
+                    if admins[uid] and not pc.bAdmin then
+                        pc.bAdmin = true
+                        granted[uid] = true
+                        print("[PalPanelRoles] granted admin to " .. uid .. "\n")
+                    elseif granted[uid] and not admins[uid] and pc.bAdmin then
+                        -- Only undo admin we granted, so /AdminPassword logins keep working
+                        pc.bAdmin = false
+                        granted[uid] = nil
+                        print("[PalPanelRoles] revoked admin from " .. uid .. "\n")
+                    end
+                    table.insert(online, uid .. "=" .. (pc.bAdmin and "admin" or "player"))
+                end
+            end
+        end
+        local f = io.open(dir .. "status.txt", "w")
+        if f then
+            f:write(os.time() .. "\n" .. table.concat(online, "\n"))
+            f:close()
+        end
+    end)
+    if not ok then print("[PalPanelRoles] " .. tostring(err) .. "\n") end
+    return false
+end)
+
+print("[PalPanelRoles] loaded\n")
+'@
+
+function Get-RolesDir { "$(Get-Ue4ssModsDir)\PalPanelRoles" }
+
+function Get-Roles {
+    if (Test-Path $RolesFile) { $r = ConvertFrom-Json (Get-Content $RolesFile -Raw); @($r.admins | Where-Object { $_.playerId }) } else { @() }
+}
+
+function ConvertTo-PlayerKey($id) { ([string]$id -replace '[^0-9A-Fa-f]', '').ToUpper() }
+
+function Install-RolesMod {
+    # Returns $true when the script was newly written, which needs one restart to load
+    if (-not (Test-Ue4ss)) { return $false }
+    $dir = Get-RolesDir
+    New-Item -ItemType Directory -Force "$dir\Scripts" | Out-Null
+    $lua = $RolesLua.Replace('__DIR__', ($dir.Replace('\', '/') + '/'))
+    $main = "$dir\Scripts\main.lua"
+    $fresh = -not (Test-Path $main) -or (Get-Content $main -Raw) -ne $lua
+    $noBom = New-Object System.Text.UTF8Encoding($false)
+    if ($fresh) { [IO.File]::WriteAllText($main, $lua, $noBom) }
+    if (-not (Test-Path "$dir\enabled.txt")) { [IO.File]::WriteAllText("$dir\enabled.txt", '', $noBom) }
+    [IO.File]::WriteAllLines("$dir\admins.txt", [string[]]@(Get-Roles | ForEach-Object { ConvertTo-PlayerKey $_.playerId }), $noBom)
+    $fresh
+}
+
+function Get-RolesLive {
+    # The script rewrites status.txt every 5 seconds; a stale file means it isn't loaded
+    $file = "$(Get-RolesDir)\status.txt"
+    $live = @{}
+    if (-not (Test-Path $file)) { return @{ active = $false; live = $live } }
+    $lines = @(Get-Content $file)
+    try { $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [int64]$lines[0] } catch { $age = [int64]::MaxValue }
+    foreach ($l in ($lines | Select-Object -Skip 1)) { if ($l -match '^(\w+)=(\w+)$') { $live[$Matches[1]] = $Matches[2] } }
+    @{ active = ($age -lt 30 -and [bool](Get-ServerProc)); live = $live }
+}
+
+function Set-PlayerRole($playerId, $userId, $name, $role) {
+    $key = ConvertTo-PlayerKey $playerId
+    if ($key.Length -ne 32) { throw 'A player ID (32 hex characters) is required' }
+    if ($role -notin 'admin', 'player') { throw "Unknown role '$role'" }
+    $admins = @(Get-Roles | Where-Object { (ConvertTo-PlayerKey $_.playerId) -ne $key })
+    if ($role -eq 'admin') { $admins += [pscustomobject]@{ playerId = $key; userId = $userId; name = $name; added = (Get-Date).ToString('yyyy-MM-dd') } }
+    ConvertTo-Json -InputObject ([pscustomobject]@{ admins = @($admins) }) -Depth 4 | Set-Content $RolesFile -Encoding UTF8
+    Write-Log "role $role for $name $key"
+    Install-RolesMod
+}
+
 # ---------- Mods ----------
 function Get-ModLines { if (Test-Path $ModIni) { @(Get-Content $ModIni) } else { @('[PalModSettings]') } }
 function Get-ActiveMods { @(Get-ModLines | Where-Object { $_ -match '^ActiveModList=' } | ForEach-Object { $_.Substring(14).Trim() }) }
@@ -735,8 +851,27 @@ function Handle($ctx) {
             if (-not (Test-GameReady)) { Send-Json $ctx 200 @{ players = @(); error = 'Server is still starting' }; return }
             $r = Invoke-PalApi GET 'players' $null
             $ids = @((Get-Allow).players | ForEach-Object { $_.userId })
-            $players = foreach ($p in @($r.players)) { $p | Add-Member allowed ($ids -contains $p.userId) -PassThru }
+            $admins = @(Get-Roles | ForEach-Object { ConvertTo-PlayerKey $_.playerId })
+            $live = (Get-RolesLive).live
+            $players = foreach ($p in @($r.players)) {
+                $key = ConvertTo-PlayerKey $p.playerId
+                $p | Add-Member allowed ($ids -contains $p.userId)
+                $p | Add-Member role $(if ($admins -contains $key) { 'admin' } else { 'player' })
+                $p | Add-Member liveAdmin ($live[$key] -eq 'admin') -PassThru
+            }
             Send-Json $ctx 200 @{ players = @($players) }
+        }
+        'GET /api/roles' {
+            $l = Get-RolesLive
+            Send-Json $ctx 200 @{ admins = @(Get-Roles); scriptActive = $l.active; ue4ss = (Test-Ue4ss); installed = (Test-Path "$(Get-RolesDir)\Scripts\main.lua") }
+        }
+        'POST /api/roles/set' {
+            $b = Read-JsonBody $req
+            $fresh = Set-PlayerRole $b.playerId ([string]$b.userId) ([string]$b.name) ([string]$b.role)
+            $msg = if (-not (Test-Ue4ss)) { 'Saved, but UE4SS is not installed, so roles cannot be applied in game.' }
+                   elseif ($fresh -and (Get-ServerProc)) { 'Saved. Restart the server once to load the roles script; after that, changes apply within 5 seconds.' }
+                   else { 'Saved. Applies in game within 5 seconds.' }
+            Send-Json $ctx 200 @{ message = $msg }
         }
         'GET /api/allow' {
             $a = Get-Allow
