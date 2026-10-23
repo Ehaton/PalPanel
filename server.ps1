@@ -530,7 +530,9 @@ function Get-ManualPlan($stage) {
             $dest = Join-Path $modsDir ((Split-Path $lua -Leaf) + '/' + $f.Substring($lua.Length + 1)); $types['Lua'] = 1
         } elseif ($low -match '\.(pak|ucas|utoc)$') {
             $leaf = Split-Path $f -Leaf
-            if ($low -match '(^|/)logicmods/') { $dest = Join-Path "$Paks\LogicMods" $leaf; $types['LogicMods'] = 1 }
+            # Blueprint (LogicMods) paks are named without the _P suffix that ~mods paks need
+            $isLogic = $low -match '(^|/)logicmods/' -or [IO.Path]::GetFileNameWithoutExtension($leaf) -notmatch '_P$'
+            if ($isLogic) { $dest = Join-Path "$Paks\LogicMods" $leaf; $types['LogicMods'] = 1 }
             else { $dest = Join-Path "$Paks\~mods" $leaf; $types['Pak'] = 1 }
         }
         if (-not $dest) { $ignored += $f; continue }
