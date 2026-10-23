@@ -93,11 +93,22 @@ section.active { display: block; animation: rise .18s ease; }
 .btn.sm { padding: 5px 10px; font-size: 13px; border-radius: 8px; }
 .btn:disabled { opacity: .5; cursor: default; }
 
-input[type=text], input[type=password] {
+input[type=text], input[type=password], input[type=time], input[type=number] {
   width: 100%; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; outline: none;
-  transition: border-color .12s, box-shadow .12s;
+  transition: border-color .12s, box-shadow .12s; color-scheme: dark;
 }
-input[type=text]:focus, input[type=password]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56,198,180,.15); }
+input[type=text]:focus, input[type=password]:focus, input[type=time]:focus, input[type=number]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56,198,180,.15); }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.checks { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.result { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line); margin-top: 12px; font-size: 13px; }
+.result.ok { border-color: rgba(61,220,151,.35); }
+.result.bad { border-color: rgba(239,91,91,.45); }
+.builds { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.builds div { background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.builds b { display: block; font-size: 12px; color: var(--muted); font-weight: 500; }
+.maint { columns: 2 340px; column-gap: 18px; }
+.maint .card { break-inside: avoid; margin-bottom: 18px; }
 
 .switch { position: relative; display: inline-flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
 .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
@@ -233,6 +244,7 @@ tr:last-child td { border-bottom: 0; }
       <button data-tab="players"><svg class="i"><use href="#i-users"/></svg>Players<span class="count" id="navPlayers">0</span></button>
       <button data-tab="settings"><svg class="i"><use href="#i-sliders"/></svg>Settings</button>
       <button data-tab="mods"><svg class="i"><use href="#i-puzzle"/></svg>Mods<span class="count" id="navMods">0</span></button>
+      <button data-tab="maint"><svg class="i"><use href="#i-clock"/></svg>Maintenance</button>
     </nav>
     <div class="side-foot">
       <div class="row"><span>Status</span><span id="sideState">…</span></div>
@@ -331,6 +343,85 @@ tr:last-child td { border-bottom: 0; }
         </div>
       </div>
       <div class="mods" id="mlist"></div>
+    </section>
+
+    <!-- Maintenance -->
+    <section id="maint">
+      <div class="page-head">
+        <div><h1>Maintenance</h1><p>Times use the server's clock: <span id="srvClock">…</span></p></div>
+        <div class="row"><span id="jobPill" class="pill">Idle</span><button class="btn primary" id="schedSave"><svg class="i"><use href="#i-save"/></svg>Save schedule</button></div>
+      </div>
+      <div class="maint">
+        <div class="card">
+          <div class="card-head">
+            <h2><svg class="i"><use href="#i-restart"/></svg>Daily restart</h2>
+            <label class="switch"><input type="checkbox" data-cfg="restart.enabled"><span class="track"></span></label>
+          </div>
+          <div class="fields">
+            <div class="field"><label>Time</label><input type="time" data-cfg="restart.time"></div>
+            <div class="field"><label>Warn players (minutes)</label><input type="number" min="0" max="60" data-cfg="restart.warnMinutes"></div>
+          </div>
+          <div class="checks">
+            <label class="switch"><input type="checkbox" data-cfg="restart.backupFirst"><span class="track"></span><span>Back up before restarting</span></label>
+            <label class="switch"><input type="checkbox" data-cfg="restart.updateIfAvailable"><span class="track"></span><span>Install game updates while stopped</span></label>
+          </div>
+          <p class="muted" style="margin:0 0 12px">Players get in-game warnings at the chosen minutes, then 5 and 1 minute out. If nobody is online it restarts right away.</p>
+          <button class="btn" data-job="restart"><svg class="i"><use href="#i-play"/></svg>Run restart now</button>
+          <div id="res-restart"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2><svg class="i"><use href="#i-save"/></svg>Backups</h2>
+            <label class="switch"><input type="checkbox" data-cfg="backup.enabled"><span class="track"></span></label>
+          </div>
+          <div class="fields">
+            <div class="field"><label>Daily at</label><input type="time" data-cfg="backup.time"></div>
+            <div class="field"><label>Keep for (days)</label><input type="number" min="1" max="365" data-cfg="backup.keepDays"></div>
+          </div>
+          <p class="muted" style="margin:0 0 12px">Each backup zips the world save and server config into <span class="mono" id="backupDir"></span>, then copies it to the NAS if one is set.</p>
+          <h2 style="margin-bottom:10px">NAS copy</h2>
+          <div class="fields" style="grid-template-columns:1fr">
+            <div class="field"><label>Share folder</label><input type="text" id="nasPath" placeholder="\\192.168.1.171\share\palworld-backups"></div>
+          </div>
+          <div class="fields">
+            <div class="field"><label>NAS username</label><input type="text" id="nasUser" autocomplete="off"></div>
+            <div class="field"><label>NAS password</label><input type="password" id="nasPass" autocomplete="new-password"></div>
+          </div>
+          <div class="row">
+            <button class="btn" id="nasSave">Save NAS</button>
+            <button class="btn" id="nasTest">Test connection</button>
+            <button class="btn primary" data-job="backup"><svg class="i"><use href="#i-save"/></svg>Back up now</button>
+          </div>
+          <div id="res-backup"></div>
+          <h2 style="margin:16px 0 8px">Recent backups</h2>
+          <div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>When</th></tr></thead><tbody id="bkTable"></tbody></table></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2><svg class="i"><use href="#i-upload"/></svg>Game updates</h2>
+            <label class="switch"><input type="checkbox" data-cfg="update.enabled"><span class="track"></span></label>
+          </div>
+          <div class="builds">
+            <div><b>Installed build</b><span id="bInstalled">—</span></div>
+            <div><b>Latest on Steam</b><span id="bLatest">—</span></div>
+            <div><b>Last checked</b><span id="bChecked">—</span></div>
+          </div>
+          <div class="fields">
+            <div class="field"><label>Check daily at</label><input type="time" data-cfg="update.time"></div>
+          </div>
+          <div class="checks">
+            <label class="switch"><input type="checkbox" data-cfg="update.autoApply"><span class="track"></span><span>Install right away when found (warns players first)</span></label>
+          </div>
+          <p class="muted" style="margin:0 0 12px">Otherwise updates install at the next daily restart. Friends can't join if their game is newer than the server.</p>
+          <div class="row">
+            <button class="btn" data-job="check">Check now</button>
+            <button class="btn primary" data-job="update">Update now</button>
+          </div>
+          <div id="res-update"></div><div id="res-check"></div>
+        </div>
+      </div>
     </section>
   </main>
 </div>
@@ -722,6 +813,74 @@ async function upload(files) {
   loadMods();
 }
 
+// ---------- maintenance ----------
+const JOB_NAMES = { backup: 'Backing up', check: 'Checking for updates', update: 'Updating', restart: 'Restarting' };
+let schedule = null, maintDirty = false;
+
+function showResult(id, r) {
+  const box = $('#res-' + id);
+  box.replaceChildren();
+  if (!r) return;
+  box.append(el('div', { className: 'result ' + (r.ok ? 'ok' : 'bad') },
+    el('span', { className: 'badge ' + (r.ok ? 'ok' : 'no'), textContent: r.ok ? 'OK' : 'Failed' }),
+    el('div', {}, el('div', { textContent: r.message }), el('div', { className: 'muted', textContent: r.at }))));
+}
+
+async function loadMaint() {
+  try {
+    const s = await api('/api/schedule');
+    $('#srvClock').textContent = `${s.serverTime} (${s.timeZone})`;
+    $('#backupDir').textContent = s.backupDir;
+    const pill = $('#jobPill');
+    pill.className = 'pill' + (s.running ? ' warn' : '');
+    pill.textContent = s.running ? `${JOB_NAMES[s.running.job] || s.running.job}… (since ${s.running.started.slice(11)})` : 'Idle';
+    document.querySelectorAll('[data-job]').forEach(b => b.disabled = !!s.running);
+    if (!maintDirty) {
+      schedule = s.config;
+      document.querySelectorAll('[data-cfg]').forEach(inp => {
+        const [sec, key] = inp.dataset.cfg.split('.');
+        if (inp.type === 'checkbox') inp.checked = !!schedule[sec][key]; else inp.value = schedule[sec][key];
+      });
+      if (document.activeElement !== $('#nasPath')) $('#nasPath').value = schedule.backup.nasPath || '';
+      if (document.activeElement !== $('#nasUser')) $('#nasUser').value = schedule.backup.nasUser || '';
+    }
+    $('#nasPass').placeholder = s.nasHasPassword ? 'Saved (leave blank to keep)' : 'Not set';
+    for (const j of ['backup', 'restart', 'update', 'check']) showResult(j, s.results[j]);
+    const u = s.update || {};
+    $('#bInstalled').textContent = u.installed || '—';
+    $('#bLatest').textContent = u.latest ? u.latest + (u.available ? ' (update available)' : '') : '—';
+    $('#bLatest').style.color = u.available ? 'var(--warn)' : '';
+    $('#bChecked').textContent = u.checkedAt || 'Never';
+    const bt = $('#bkTable');
+    bt.replaceChildren();
+    for (const b of s.backups) bt.append(el('tr', {}, el('td', { className: 'mono', textContent: b.name }), el('td', { textContent: b.sizeMB + ' MB' }), el('td', { className: 'muted', textContent: b.at })));
+    if (!s.backups.length) bt.append(el('tr', {}, el('td', { colSpan: 3, className: 'muted', textContent: 'No backups yet.' })));
+  } catch (e) { fail(e); }
+}
+
+document.querySelectorAll('[data-cfg]').forEach(inp => inp.addEventListener(inp.type === 'checkbox' ? 'change' : 'input', () => {
+  const [sec, key] = inp.dataset.cfg.split('.');
+  schedule[sec][key] = inp.type === 'checkbox' ? inp.checked : (inp.type === 'number' ? Number(inp.value) : inp.value);
+  maintDirty = true;
+  $('#schedSave').textContent = 'Save schedule •';
+}));
+
+$('#schedSave').onclick = e => busy(e.currentTarget, api('/api/schedule', schedule).then(() => {
+  maintDirty = false; e.currentTarget.textContent = 'Save schedule'; toast('Schedule saved'); loadMaint();
+}).catch(fail));
+
+$('#nasSave').onclick = e => {
+  const body = { path: $('#nasPath').value.trim(), user: $('#nasUser').value.trim(), password: $('#nasPass').value };
+  busy(e.currentTarget, api('/api/nas', body).then(() => { $('#nasPass').value = ''; toast('NAS settings saved'); loadMaint(); }).catch(fail));
+};
+$('#nasTest').onclick = e => busy(e.currentTarget, api('/api/nas/test', {}).then(r => toast(r.message)).catch(fail));
+
+document.querySelectorAll('[data-job]').forEach(b => b.onclick = () => {
+  const job = b.dataset.job;
+  if ((job === 'restart' || job === 'update') && !confirm(job === 'restart' ? 'Restart now? Players get the usual warnings first.' : 'Install the update now if one is available? Players get warnings first.')) return;
+  api('/api/jobs/run', { job }).then(() => { toast(JOB_NAMES[job] + '… this runs in the background.'); setTimeout(loadMaint, 1000); }).catch(fail);
+});
+
 // ---------- demo data (open with ?demo) ----------
 function demoApi(path, body) {
   const d = window.__demo ||= {
@@ -759,6 +918,18 @@ function demoApi(path, body) {
     case '/api/players': return Promise.resolve({ players: d.players });
     case '/api/allow': return Promise.resolve(d.allow);
     case '/api/mods': return Promise.resolve(d.mods);
+    case '/api/schedule':
+      if (body !== undefined) return ok;
+      return Promise.resolve({
+        config: { restart: { enabled: true, time: '05:00', warnMinutes: 10, backupFirst: true, updateIfAvailable: true },
+          backup: { enabled: true, time: '04:00', keepDays: 7, nasPath: '\\\\192.168.1.171\\backups\\palworld', nasUser: 'palbackup' },
+          update: { enabled: true, time: '04:30', autoApply: false } },
+        results: { backup: { ok: true, at: '2026-10-22 04:00', message: 'Backup saved (84.2 MB) and copied to the NAS' },
+          restart: { ok: true, at: '2026-10-22 05:00', message: 'Restarted; Backup saved (84.2 MB) and copied to the NAS; Up to date (build 20447581)' } },
+        update: { installed: 20447581, latest: 20447581, available: false, checkedAt: '2026-10-22 04:30' },
+        running: null, nasHasPassword: true, backupDir: 'C:\\PalBackups', serverTime: '2026-10-22 19:58', timeZone: 'Mountain Standard Time',
+        backups: [0, 1, 2].map(i => ({ name: `palworld-2026-10-${22 - i}_0400.zip`, sizeMB: +(84.2 - i * 1.3).toFixed(1), at: `2026-10-${22 - i} 04:00` })),
+      });
     case '/api/settings': return body === undefined ? Promise.resolve({ settings: d.settings }) : ok;
     default: return ok;
   }
@@ -772,6 +943,7 @@ function load(tab) {
     players: () => { loadPlayers(); loadAllow(); },
     settings: () => hasEdits() ? updateDirty() : loadSettings(),
     mods: loadMods,
+    maint: loadMaint,
   })[tab]();
 }
 if (DEMO) for (let i = 0; i < 24; i++) fpsHistory.push(110 + Math.round(Math.random() * 10));
@@ -781,6 +953,7 @@ setInterval(() => {
   loadStatus();
   if ($('#dash').classList.contains('active')) loadPlayers();
   if ($('#players').classList.contains('active')) { loadPlayers(); loadAllow(); }
+  if ($('#maint').classList.contains('active')) loadMaint();
 }, 10000);
 </script>
 </body>

@@ -11,6 +11,9 @@ A self-hosted web panel for a Windows Palworld dedicated server. It is one Power
 - **Allow list:** Palworld has no whitelist, so the panel checks the player list every 10 seconds and kicks anyone not approved. Blocked players show up for one-click approval.
 - **Settings:** every `PalWorldSettings.ini` option as a form, grouped and searchable. Saving stops the server, writes the file (with a `.bak` copy), and starts it again.
 - **Mods:** drag-and-drop `.zip` upload. The panel reads `Info.json`, installs to `Mods\Workshop\<PackageName>`, flags mods not marked `IsServer`, and has per-mod and global on/off switches (`PalModSettings.ini`).
+- **Maintenance:** a daily restart with in-game warnings (10, 5, and 1 minute; skipped if nobody is online), nightly backups of the world save and config to `C:\PalBackups` with optional copy to an SMB share (NAS) and day-based retention, and a daily SteamCMD update check that can install updates automatically or at the next restart. Jobs run in a separate process so the panel stays responsive.
+
+![Maintenance](docs/maintenance.jpg)
 
 | Players & allow list | Settings | Mods |
 |---|---|---|
@@ -60,7 +63,17 @@ Demo mode uses sample data and never calls the API.
 | `index.html` | The whole UI (no build step, no external requests) |
 | `install.ps1` | Installs the startup task and firewall rules |
 | `allowlist.json` | Created at runtime; approved players (git-ignored) |
-| `panel.log` | Created at runtime; admin actions and kicks (git-ignored) |
+| `panel.log` | Created at runtime; admin actions, kicks, and job results (git-ignored) |
+| `schedule.json`, `schedule-state.json` | Created at runtime; maintenance settings and last results (git-ignored) |
+| `nas.cred` | Created at runtime; NAS password encrypted with Windows DPAPI for the SYSTEM account (git-ignored) |
+
+## Backups to a NAS
+
+On the Maintenance tab, set the share folder (for example `\\192.168.1.171\backups\palworld`), a NAS user with write access, and its password, then click **Test connection**. The password is encrypted with DPAPI and can only be decrypted by SYSTEM on that machine. Backups are named `palworld-YYYY-MM-DD_HHmm.zip` and contain `SaveGames\` plus the server's config files. To restore, stop the server and copy `SaveGames\` back into `Pal\Saved\`.
+
+## Game updates
+
+Updates use [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD), which the panel downloads to `C:\steamcmd` on first use and checks for Valve's signature. If the Steam client also manages the server install, both can update it; the panel reads whichever manifest has the newer build.
 
 ## Server performance tweak
 

@@ -1,2 +1,6 @@
 allowlist.json
 panel.log
+schedule.json
+schedule-state.json
+nas.cred
+job.lock

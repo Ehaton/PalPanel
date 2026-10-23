@@ -4,7 +4,11 @@ param(
     [string]$PalDir   = 'C:\Program Files (x86)\Steam\steamapps\common\PalServer',
     [string]$TaskName = 'PalworldServer',
     [int]$Port        = 8080,
-    [int]$ApiPort     = 8212
+    [int]$ApiPort     = 8212,
+    [string]$BackupDir = 'C:\PalBackups',
+    [string]$SteamCmd  = 'C:\steamcmd\steamcmd.exe',
+    # Set by the panel itself to run a maintenance job in a separate process
+    [string]$Job = ''
 )
 $ErrorActionPreference = 'Stop'
 $Root     = $PSScriptRoot
@@ -14,6 +18,11 @@ $Workshop = "$PalDir\Mods\Workshop"
 $ApiBase  = "http://127.0.0.1:$ApiPort/v1/api"
 $AllowFile = "$Root\allowlist.json"
 $KickMessage = 'This server is invite-only. Ask the host to approve you, then rejoin.'
+$ScheduleFile = "$Root\schedule.json"
+$StateFile    = "$Root\schedule-state.json"
+$NasCredFile  = "$Root\nas.cred"
+$LockFile     = "$Root\job.lock"
+$AppId        = 2394010
 
 function Write-Log($msg) { Add-Content "$Root\panel.log" ("{0:u} {1}" -f (Get-Date), $msg) }
 
@@ -148,6 +157,238 @@ function Invoke-AllowCheck {
         $script:Blocked[$p.userId] = [pscustomobject]@{ userId = $p.userId; name = $p.name; at = (Get-Date).ToString('yyyy-MM-dd HH:mm') }
         Write-Log "allowlist kicked $($p.name) $($p.userId)"
     }
+}
+
+# ---------- Maintenance: schedule, backups, updates ----------
+function Get-Schedule {
+    $d = [ordered]@{
+        restart = [ordered]@{ enabled = $true;  time = '05:00'; warnMinutes = 10; backupFirst = $true; updateIfAvailable = $true }
+        backup  = [ordered]@{ enabled = $true;  time = '04:00'; keepDays = 7; nasPath = ''; nasUser = '' }
+        update  = [ordered]@{ enabled = $true;  time = '04:30'; autoApply = $false }
+    }
+    if (Test-Path $ScheduleFile) {
+        $f = Get-Content $ScheduleFile -Raw | ConvertFrom-Json
+        foreach ($s in @($d.Keys)) {
+            if (-not $f.$s) { continue }
+            foreach ($k in @($d[$s].Keys)) { if ($null -ne $f.$s.$k) { $d[$s][$k] = $f.$s.$k } }
+        }
+    }
+    $d
+}
+
+function Save-Schedule($in) {
+    $d = Get-Schedule
+    foreach ($s in @($d.Keys)) {
+        if (-not $in.$s) { continue }
+        foreach ($k in @($d[$s].Keys)) {
+            $v = $in.$s.$k
+            if ($null -eq $v) { continue }
+            switch -Regex ($k) {
+                '^time$'                   { if ($v -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { throw "$s time must be HH:mm" }; $d[$s][$k] = [string]$v }
+                '^(warnMinutes|keepDays)$' { $n = [int]$v; if ($n -lt 0 -or $n -gt 365) { throw "$k is out of range" }; $d[$s][$k] = $n }
+                '^nasPath$'                { if ($v -and $v -notmatch '^\\\\[^\\]+\\[^\\]+') { throw 'NAS path must look like \\server\share\folder' }; $d[$s][$k] = [string]$v }
+                '^nasUser$'                { $d[$s][$k] = [string]$v }
+                default                    { $d[$s][$k] = [bool]$v }
+            }
+        }
+    }
+    $d | ConvertTo-Json -Depth 5 | Set-Content $ScheduleFile -Encoding UTF8
+}
+
+function Get-State {
+    $h = @{}
+    if (Test-Path $StateFile) { (Get-Content $StateFile -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $h[$_.Name] = $_.Value } }
+    $h
+}
+function Set-State($key, $value) { $h = Get-State; $h[$key] = $value; $h | ConvertTo-Json -Depth 5 | Set-Content $StateFile -Encoding UTF8 }
+
+function Get-RunningJob {
+    if (-not (Test-Path $LockFile)) { return $null }
+    $l = Get-Content $LockFile -Raw | ConvertFrom-Json
+    if (Get-Process -Id $l.pid -ErrorAction SilentlyContinue) { return $l }
+    Remove-Item $LockFile -ErrorAction SilentlyContinue
+    $null
+}
+
+function Start-PanelJob($name) {
+    if ($name -notin 'backup', 'check', 'update', 'restart') { throw "Unknown job $name" }
+    $running = Get-RunningJob
+    if ($running) { throw "Another job is already running ($($running.job))" }
+    $argLine = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -PalDir `"$PalDir`" -TaskName $TaskName -ApiPort $ApiPort -BackupDir `"$BackupDir`" -SteamCmd `"$SteamCmd`" -Job $name"
+    Start-Process powershell.exe -ArgumentList $argLine -WindowStyle Hidden | Out-Null
+    Write-Log "job $name queued"
+}
+
+function Send-Warnings([int]$minutes, $reason) {
+    if (-not (Get-ServerProc) -or $minutes -le 0) { return }
+    try { $online = @((Invoke-PalApi GET 'players' $null).players).Count } catch { $online = 0 }
+    # Nobody to warn, so don't make anyone wait
+    if ($online -eq 0) { return }
+    $marks = @(@($minutes, 5, 1) | Where-Object { $_ -le $minutes } | Sort-Object -Unique -Descending)
+    for ($i = 0; $i -lt $marks.Count; $i++) {
+        $m = $marks[$i]
+        try { Invoke-PalApi POST 'announce' @{ message = "Server $reason in $m minute$(if ($m -ne 1) { 's' })." } | Out-Null } catch {}
+        $next = if ($i + 1 -lt $marks.Count) { $marks[$i + 1] } else { 0 }
+        Start-Sleep -Seconds (($m - $next) * 60)
+    }
+}
+
+function Connect-Nas {
+    $cfg = Get-Schedule
+    $path = $cfg.backup.nasPath
+    if (-not $path) { throw 'No NAS path set' }
+    if (-not (Test-Path $NasCredFile)) { throw 'NAS password not saved' }
+    $cred = New-Object System.Management.Automation.PSCredential($cfg.backup.nasUser, (Get-Content $NasCredFile | ConvertTo-SecureString))
+    $share = ($path -split '\\' | Select-Object -First 4) -join '\'
+    Get-PSDrive PalNas -ErrorAction SilentlyContinue | Remove-PSDrive
+    New-PSDrive -Name PalNas -PSProvider FileSystem -Root $share -Credential $cred -Scope Script | Out-Null
+    New-Item -ItemType Directory -Force $path | Out-Null
+    $path
+}
+
+function Remove-OldBackups($dir, [int]$days) {
+    if ($days -le 0) { return }
+    Get-ChildItem $dir -Filter 'palworld-*.zip' | Where-Object LastWriteTime -lt (Get-Date).AddDays(-$days) | Remove-Item -Force
+}
+
+function Invoke-Backup {
+    $cfg = Get-Schedule
+    if (Get-ServerProc) { try { Invoke-PalApi POST 'save' $null | Out-Null; Start-Sleep 5 } catch { Write-Log "save before backup failed: $($_.Exception.Message)" } }
+    $stamp = Get-Date -Format 'yyyy-MM-dd_HHmm'
+    # Copy first so the zip never reads files the server is writing
+    $tmp = Join-Path $env:TEMP "palbak_$stamp"
+    Copy-Item "$PalDir\Pal\Saved\SaveGames" "$tmp\SaveGames" -Recurse
+    New-Item -ItemType Directory "$tmp\Config" | Out-Null
+    Copy-Item "$PalDir\Pal\Saved\Config\WindowsServer\PalWorldSettings.ini", "$PalDir\Pal\Saved\Config\WindowsServer\Engine.ini", $ModIni "$tmp\Config" -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $BackupDir | Out-Null
+    $zip = Join-Path $BackupDir "palworld-$stamp.zip"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    try { [IO.Compression.ZipFile]::CreateFromDirectory($tmp, $zip, 'Optimal', $false) } finally { Remove-Item $tmp -Recurse -Force }
+    Remove-OldBackups $BackupDir $cfg.backup.keepDays
+    $msg = "Backup saved ({0:N1} MB)" -f ((Get-Item $zip).Length / 1MB)
+    if ($cfg.backup.nasPath) {
+        $dest = Connect-Nas
+        Copy-Item $zip $dest -Force
+        Remove-OldBackups $dest $cfg.backup.keepDays
+        $msg += ' and copied to the NAS'
+    }
+    $msg
+}
+
+function Install-SteamCmd {
+    if (Test-Path $SteamCmd) { return }
+    $dir = Split-Path $SteamCmd
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip' -OutFile "$dir\steamcmd.zip" -UseBasicParsing
+    Expand-Archive "$dir\steamcmd.zip" $dir -Force
+    Remove-Item "$dir\steamcmd.zip"
+    $sig = Get-AuthenticodeSignature $SteamCmd
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Valve') { Remove-Item $SteamCmd -Force; throw 'steamcmd.exe failed its signature check' }
+    Write-Log 'steamcmd installed'
+}
+
+function Get-InstalledBuild {
+    # Steam client and SteamCMD each keep a manifest; the newer one wins
+    $manifests = "$PalDir\steamapps\appmanifest_$AppId.acf", "$(Split-Path (Split-Path $PalDir))\appmanifest_$AppId.acf"
+    $ids = foreach ($m in $manifests) { if (Test-Path $m) { [regex]::Match((Get-Content $m -Raw), '"buildid"\s+"(\d+)"').Groups[1].Value } }
+    [int64](@($ids | Where-Object { $_ } | ForEach-Object { [int64]$_ }) | Measure-Object -Maximum).Maximum
+}
+
+function Get-LatestBuild {
+    Install-SteamCmd
+    # SteamCMD updates itself on the first run and may print nothing useful, so try twice
+    for ($i = 0; $i -lt 2; $i++) {
+        $out = & $SteamCmd +login anonymous +app_info_update 1 +app_info_print $AppId +quit 2>&1 | Out-String
+        $m = [regex]::Match($out, '"branches"\s*\{\s*"public"\s*\{\s*"buildid"\s*"(\d+)"')
+        if ($m.Success) { return [int64]$m.Groups[1].Value }
+    }
+    throw 'Could not read the latest build from SteamCMD'
+}
+
+function Invoke-UpdateCheck {
+    $installed = Get-InstalledBuild
+    $latest = Get-LatestBuild
+    Set-State 'update' @{ installed = $installed; latest = $latest; available = ($latest -gt $installed); checkedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm') }
+    if ($latest -gt $installed) { "Update available: build $installed -> $latest" } else { "Up to date (build $installed)" }
+}
+
+function Update-PalFiles {
+    # Assumes the server is stopped
+    $out = & $SteamCmd +force_install_dir $PalDir +login anonymous +app_update $AppId validate +quit 2>&1 | Out-String
+    if ($out -notmatch "Success! App '$AppId' fully installed") {
+        $tail = ($out.Trim() -split "`n" | Select-Object -Last 3) -join ' '
+        throw "SteamCMD update failed: $tail"
+    }
+    Invoke-UpdateCheck | Out-Null
+    "Updated to build $(Get-InstalledBuild)"
+}
+
+function Invoke-Update {
+    $check = Invoke-UpdateCheck
+    if (-not (Get-State).update.available) { return $check }
+    Send-Warnings (Get-Schedule).restart.warnMinutes 'updating'
+    Stop-PalServer
+    try { Update-PalFiles } finally { Start-PalServer }
+}
+
+function Invoke-DailyRestart {
+    $cfg = Get-Schedule
+    $parts = @()
+    Send-Warnings $cfg.restart.warnMinutes 'restarting for maintenance'
+    if ($cfg.restart.backupFirst) { try { $parts += Invoke-Backup } catch { $parts += "backup failed: $($_.Exception.Message)" } }
+    Stop-PalServer
+    try {
+        if ($cfg.restart.updateIfAvailable) {
+            try {
+                $parts += Invoke-UpdateCheck
+                if ((Get-State).update.available) { $parts += Update-PalFiles }
+            } catch { $parts += "update skipped: $($_.Exception.Message)" }
+        }
+    } finally { Start-PalServer }
+    (@('Restarted') + $parts) -join '; '
+}
+
+function Invoke-PanelJob($name) {
+    Set-Content $LockFile (@{ job = $name; pid = $PID; started = (Get-Date).ToString('yyyy-MM-dd HH:mm') } | ConvertTo-Json)
+    Write-Log "job $name started"
+    try {
+        $msg = switch ($name) {
+            'backup'  { Invoke-Backup }
+            'check'   { Invoke-UpdateCheck }
+            'update'  { Invoke-Update }
+            'restart' { Invoke-DailyRestart }
+        }
+        Set-State "result_$name" @{ at = (Get-Date).ToString('yyyy-MM-dd HH:mm'); ok = $true; message = [string]$msg }
+        Write-Log "job $name ok: $msg"
+    } catch {
+        Set-State "result_$name" @{ at = (Get-Date).ToString('yyyy-MM-dd HH:mm'); ok = $false; message = $_.Exception.Message }
+        Write-Log "job $name failed: $($_.Exception.Message)"
+        # Never leave the server down after a failed restart or update
+        if ($name -in 'restart', 'update') { try { Start-PalServer } catch {} }
+    } finally { Remove-Item $LockFile -ErrorAction SilentlyContinue }
+}
+
+function Invoke-Scheduler {
+    $cfg = Get-Schedule
+    $state = Get-State
+    $now = Get-Date
+    $today = $now.ToString('yyyy-MM-dd')
+    foreach ($name in 'backup', 'update', 'restart') {
+        $c = $cfg[$name]
+        if (-not $c.enabled -or $state["lastRun_$name"] -eq $today) { continue }
+        $due = [datetime]::ParseExact($c.time, 'HH:mm', $null)
+        # A 30-minute window lets a job start late if another one is still running
+        if ($now -lt $due -or $now -ge $due.AddMinutes(30) -or (Get-RunningJob)) { continue }
+        Set-State "lastRun_$name" $today
+        Start-PanelJob $(if ($name -eq 'update') { if ($c.autoApply) { 'update' } else { 'check' } } else { $name })
+    }
+}
+
+function Get-Backups {
+    if (-not (Test-Path $BackupDir)) { return }
+    Get-ChildItem $BackupDir -Filter 'palworld-*.zip' | Sort-Object LastWriteTime -Descending | Select-Object -First 20 |
+        ForEach-Object { [pscustomobject]@{ name = $_.Name; sizeMB = [math]::Round($_.Length / 1MB, 1); at = $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm') } }
 }
 
 # ---------- Mods ----------
@@ -307,6 +548,34 @@ function Handle($ctx) {
             Write-Log 'settings saved'
             Send-Json $ctx 200 @{ message = $(if ($wasRunning) { 'Saved. Server is restarting with the new settings.' } else { 'Saved. Settings apply when the server starts.' }) }
         }
+        'GET /api/schedule' {
+            $cfg = Get-Schedule
+            $state = Get-State
+            $results = @{}
+            foreach ($j in 'backup', 'check', 'update', 'restart') { if ($state["result_$j"]) { $results[$j] = $state["result_$j"] } }
+            Send-Json $ctx 200 @{
+                config = $cfg; results = $results; update = $state['update']; running = (Get-RunningJob)
+                nasHasPassword = (Test-Path $NasCredFile); backups = @(Get-Backups); backupDir = $BackupDir
+                serverTime = (Get-Date).ToString('yyyy-MM-dd HH:mm'); timeZone = (Get-TimeZone).Id
+            }
+        }
+        'POST /api/schedule' { Save-Schedule (Read-JsonBody $req); Write-Log 'schedule saved'; Send-Json $ctx 200 @{ ok = $true } }
+        'POST /api/nas' {
+            $b = Read-JsonBody $req
+            Save-Schedule @{ backup = @{ nasPath = [string]$b.path; nasUser = [string]$b.user } }
+            # Encrypted with DPAPI for the SYSTEM account; only this machine's SYSTEM can read it back
+            if ($b.password) { ConvertTo-SecureString ([string]$b.password) -AsPlainText -Force | ConvertFrom-SecureString | Set-Content $NasCredFile }
+            Write-Log 'NAS settings saved'
+            Send-Json $ctx 200 @{ ok = $true }
+        }
+        'POST /api/nas/test' {
+            $dest = Connect-Nas
+            $probe = Join-Path $dest '.palpanel-write-test'
+            Set-Content $probe 'ok'; Remove-Item $probe
+            $count = @(Get-ChildItem $dest -Filter 'palworld-*.zip').Count
+            Send-Json $ctx 200 @{ message = "Connected to $dest and wrote a test file. $count backup(s) there." }
+        }
+        'POST /api/jobs/run' { $b = Read-JsonBody $req; Start-PanelJob ([string]$b.job); Send-Json $ctx 200 @{ ok = $true } }
         'GET /api/mods' { Send-Json $ctx 200 @{ globalEnabled = (Get-ModsGlobal); mods = @(Get-Mods) } }
         'POST /api/mods/upload' {
             $m = Install-ModZip (Read-Body $req)
@@ -335,6 +604,8 @@ function Handle($ctx) {
     }
 }
 
+if ($Job) { Invoke-PanelJob $Job; exit }
+
 $listener = New-Object System.Net.HttpListener
 $listener.Prefixes.Add("http://+:$Port/")
 $listener.Start()
@@ -342,10 +613,11 @@ Write-Log "panel listening on port $Port"
 $nextCheck = Get-Date
 while ($listener.IsListening) {
     $pending = $listener.GetContextAsync()
-    # Run the allow list check every 10 seconds while waiting for requests
+    # Run the allow list check and the scheduler every 10 seconds while waiting for requests
     while (-not $pending.Wait(1000)) {
         if ((Get-Date) -ge $nextCheck) {
             try { Invoke-AllowCheck } catch { Write-Log "allowlist check failed: $($_.Exception.Message)" }
+            try { Invoke-Scheduler } catch { Write-Log "scheduler failed: $($_.Exception.Message)" }
             $nextCheck = (Get-Date).AddSeconds(10)
         }
     }
