@@ -260,6 +260,7 @@ tr:last-child td { border-bottom: 0; }
           <h1><span id="srvName">Palworld Server</span> <span id="state" class="pill"><span class="dot"></span><span>…</span></span></h1>
           <p id="srvDesc"></p>
           <div class="meta" id="srvMeta"></div>
+          <div id="bootNote"></div>
         </div>
         <div class="actions">
           <button class="btn primary" data-act="start"><svg class="i"><use href="#i-play"/></svg>Start</button>
@@ -552,10 +553,13 @@ async function loadStatus() {
     const s = await api('/api/status');
     const info = s.info || {}, m = s.metrics || {};
     const st = $('#state');
-    st.className = 'pill ' + (s.running ? (s.apiError ? 'warn' : 'on') : 'off');
-    st.lastChild.textContent = s.running ? (s.apiError ? 'API unreachable' : 'Online') : 'Offline';
-    $('#sideState').textContent = s.running ? 'Online' : 'Offline';
-    $('#sideState').style.color = s.running ? 'var(--good)' : '#ff8f8f';
+    // A running process isn't playable until the game port opens
+    const stuck = s.running && !s.ready && s.startedSec >= s.bootTimeout;
+    const label = !s.running ? 'Offline' : stuck ? 'Stuck starting' : !s.ready ? 'Starting…' : s.apiError ? 'API unreachable' : 'Online';
+    st.className = 'pill ' + (!s.running || stuck ? 'off' : (!s.ready || s.apiError) ? 'warn' : 'on');
+    st.lastChild.textContent = label;
+    $('#sideState').textContent = label;
+    $('#sideState').style.color = label === 'Online' ? 'var(--good)' : label === 'Starting…' ? 'var(--warn)' : '#ff8f8f';
     if (info.servername) { $('#srvName').textContent = info.servername; $('#brandName').textContent = info.servername; document.title = info.servername + ' · Palworld Panel'; }
     $('#srvDesc').textContent = info.description || (s.running ? '' : 'The server is stopped.');
     $('#sideVersion').textContent = info.version || '—';
@@ -564,6 +568,11 @@ async function loadStatus() {
     if (info.version) meta.append(el('span', { className: 'pill', textContent: info.version }));
     if (s.running && s.uptime) meta.append(el('span', { className: 'pill', textContent: 'Up ' + s.uptime }));
     if (s.apiError) meta.append(el('span', { className: 'pill warn', textContent: s.apiError }));
+    if (s.running && !s.ready && !stuck) meta.append(el('span', { className: 'pill warn', textContent: `Loading (${s.startedSec}s)` }));
+    $('#bootNote').replaceChildren();
+    if (s.bootNote) $('#bootNote').append(el('div', { className: 'result bad' },
+      el('span', { className: 'badge no', textContent: 'Startup' }),
+      el('div', {}, el('div', { textContent: s.bootNote.message }), el('div', { className: 'muted', textContent: s.bootNote.at }))));
 
     if (m.serverfps != null) { fpsHistory.push(m.serverfps); if (fpsHistory.length > 40) fpsHistory.shift(); }
     $('#navPlayers').textContent = m.currentplayernum ?? 0;
@@ -839,6 +848,7 @@ function renderManual(m) {
         el('div', {}, el('div', { className: 'title', textContent: md.name }), el('div', { className: 'mono muted', textContent: md.fileCount + ' file' + (md.fileCount === 1 ? '' : 's') })),
         el('label', { className: 'switch' }, cb, el('span', { className: 'track' }))),
       badges,
+      md.note ? el('div', { className: 'result bad', style: 'margin-top:0', textContent: md.note }) : null,
       el('div', { className: 'row', style: 'justify-content:flex-end' }, del)));
   }
   if (!m.manual.length) list.append(el('div', { className: 'empty', style: 'grid-column:1/-1', textContent: 'No manual mods yet. Upload UE4SS first if you have Lua or LogicMods mods.' }));
@@ -959,7 +969,9 @@ function demoApi(path, body) {
         { id: 'ue4ss', name: 'UE4SS-Palworld', types: ['UE4SS core'], needs: [], fileCount: 41, enabled: true, removed: false, pending: false },
         { id: 'w', name: 'Increase carry weight capacity', types: ['Lua'], needs: [{ name: 'UE4SS', ok: true }], fileCount: 3, enabled: true, removed: false, pending: false },
         { id: 's', name: 'All Storage Slots x10', types: ['Pak'], needs: [], fileCount: 1, enabled: true, removed: false, pending: true },
-        { id: 'e', name: 'William_MoreEyes_PalSchema', types: ['Pak', 'PalSchema'], needs: [{ name: 'UE4SS', ok: true }, { name: 'PalSchema', ok: false }], fileCount: 2, enabled: false, removed: false, pending: false } ],
+        { id: 'e', name: 'William_MoreEyes_PalSchema', types: ['Pak', 'PalSchema'], needs: [{ name: 'UE4SS', ok: true }, { name: 'PalSchema', ok: false }], fileCount: 2, enabled: false, removed: false, pending: false },
+        { id: 'x', name: 'x2 Palsphere and x5 Ammo crafting', types: ['Pak'], needs: [], fileCount: 1, enabled: false, removed: false, pending: false,
+          note: 'Turned off automatically on 2026-10-22 21:44 because the server hung while starting with it' } ],
       mods: [
       { name: 'Better Bases', packageName: 'BetterBases', version: '1.2.0', author: 'pal-dev', isServer: true, enabled: true },
       { name: 'Fast Travel Anywhere', packageName: 'FastTravelAnywhere', version: '0.9.1', author: 'wanderer', isServer: true, enabled: false },
@@ -978,7 +990,7 @@ function demoApi(path, body) {
   switch (path) {
     case '/api/status': {
       const fps = 112 + Math.round(Math.random() * 8);
-      return Promise.resolve({ running: true, memMB: 6420, uptime: '0d 5h 12m',
+      return Promise.resolve({ running: true, ready: true, startedSec: 18720, bootTimeout: 180, memMB: 6420, uptime: '0d 5h 12m',
         info: { version: 'v1.0.5.102999', servername: 'PalBeans', description: "Bean's Palworld Server" },
         metrics: { currentplayernum: 3, maxplayernum: 16, serverfps: fps, serverframetime: 1000 / fps, days: 27, basecampnum: 5 } });
     }

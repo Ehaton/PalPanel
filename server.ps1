@@ -5,6 +5,9 @@ param(
     [string]$TaskName = 'PalworldServer',
     [int]$Port        = 8080,
     [int]$ApiPort     = 8212,
+    [int]$GamePort    = 8211,
+    # How long a fresh server may take to open its game port before it counts as stuck
+    [int]$BootTimeout = 180,
     [string]$BackupDir = 'C:\PalBackups',
     [string]$SteamCmd  = 'C:\steamcmd\steamcmd.exe',
     # Set by the panel itself to run a maintenance job in a separate process
@@ -117,6 +120,8 @@ function Start-PalServer {
     Start-ScheduledTask $TaskName
 }
 
+function Test-GameReady { [bool](Get-NetUDPEndpoint -LocalPort $GamePort -ErrorAction SilentlyContinue) }
+
 function Get-Status {
     $p = Get-ServerProc
     $s = [ordered]@{ running = [bool]$p }
@@ -124,10 +129,60 @@ function Get-Status {
         $s.memMB = [int]($p.WorkingSet64 / 1MB)
         $u = (Get-Date) - $p.StartTime
         $s.uptime = '{0}d {1}h {2}m' -f $u.Days, $u.Hours, $u.Minutes
-        try { $s.info = Invoke-PalApi GET 'info' $null; $s.metrics = Invoke-PalApi GET 'metrics' $null }
-        catch { $s.apiError = $_.Exception.Message }
+        $s.ready = Test-GameReady
+        $s.startedSec = [int]$u.TotalSeconds
+        $s.bootTimeout = $BootTimeout
+        if ($s.ready) {
+            try { $s.info = Invoke-PalApi GET 'info' $null; $s.metrics = Invoke-PalApi GET 'metrics' $null }
+            catch { $s.apiError = $_.Exception.Message }
+        }
     }
+    $boot = (Get-State)['result_boot']
+    if ($boot -and ((Get-Date) - [datetime]$boot.at).TotalHours -lt 24) { $s.bootNote = $boot }
     $s
+}
+
+function Invoke-BootWatch {
+    # Records which mods were on at the last good boot, and rolls back newly enabled
+    # mods if a fresh server never opens its game port (a mod hung it while loading)
+    $p = Get-ServerProc
+    if (-not $p -or (Get-RunningJob)) { return }
+    $state = Get-State
+    if (Test-GameReady) {
+        if ($state['bootOkPid'] -ne $p.Id) {
+            Set-State 'bootOkPid' $p.Id
+            Set-State 'lastGoodMods' @(@(Get-ManualMods) | Where-Object enabled | ForEach-Object { $_.id })
+        }
+        return
+    }
+    if (((Get-Date) - $p.StartTime).TotalSeconds -lt $BootTimeout -or $state['bootHungPid'] -eq $p.Id) { return }
+    Set-State 'bootHungPid' $p.Id
+    $at = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+    if (-not $state.ContainsKey('lastGoodMods')) {
+        Write-Log 'server stuck starting; no known-good mod list yet, so nothing was rolled back'
+        Set-State 'result_boot' @{ at = $at; ok = $false; message = "The server didn't finish starting within $BootTimeout seconds. Check ue4ss\UE4SS.log and recently enabled mods." }
+        return
+    }
+    $good = @($state['lastGoodMods'])
+    $mods = @(Get-ManualMods)
+    $suspects = @($mods | Where-Object { $_.enabled -and $_.id -notin $good })
+    if (-not $suspects.Count) {
+        Write-Log 'server stuck starting with only known-good mods enabled'
+        Set-State 'result_boot' @{ at = $at; ok = $false; message = "The server didn't finish starting within $BootTimeout seconds, and no mods changed since the last good start." }
+        return
+    }
+    foreach ($m in $suspects) {
+        $m.enabled = $false
+        $m | Add-Member -NotePropertyName note -NotePropertyValue "Turned off automatically on $at because the server hung while starting with it" -Force
+    }
+    Save-ManualMods $mods
+    $names = ($suspects | ForEach-Object { $_.name }) -join ', '
+    Write-Log "server hung starting; rolled back: $names"
+    Set-State 'result_boot' @{ at = $at; ok = $false; message = "The server hung while starting, so these newly enabled mods were turned off and the server restarted: $names" }
+    Stop-ScheduledTask $TaskName -ErrorAction SilentlyContinue
+    Get-Process PalServer, PalServer-Win64-Shipping-Cmd -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep 3
+    Start-PalServer
 }
 
 # ---------- Allow list ----------
@@ -157,7 +212,7 @@ function Add-Allow($userId, $name) {
 
 function Invoke-AllowCheck {
     $a = Get-Allow
-    if (-not $a.enforce -or -not (Get-ServerProc)) { return }
+    if (-not $a.enforce -or -not (Get-ServerProc) -or -not (Test-GameReady)) { return }
     $ids = @($a.players | ForEach-Object { $_.userId })
     foreach ($p in @((Invoke-PalApi GET 'players' $null).players)) {
         # Players still loading in can show up without an ID; catch them on the next pass
@@ -626,7 +681,7 @@ function Get-ManualView {
         $deployed = @($m.files | Where-Object { Test-Path $_.dest }).Count -eq @($m.files).Count
         [pscustomobject]@{
             id = $m.id; name = $m.name; file = $m.file; types = @($m.types); fileCount = @($m.files).Count; ignored = $m.ignored
-            enabled = $m.enabled; removed = $m.removed; pending = ($m.removed -or ($m.enabled -ne $deployed))
+            enabled = $m.enabled; removed = $m.removed; pending = ($m.removed -or ($m.enabled -ne $deployed)); note = [string]$m.note
             needs = @(@($m.needs) | ForEach-Object { [pscustomobject]@{ name = $_; ok = $(if ($_ -eq 'UE4SS') { $ue4ss } else { $palschema }) } })
         }
     }
@@ -677,6 +732,7 @@ function Handle($ctx) {
         'GET /api/status' { Send-Json $ctx 200 (Get-Status) }
         'GET /api/players' {
             if (-not (Get-ServerProc)) { Send-Json $ctx 200 @{ players = @(); error = 'Server is not running' }; return }
+            if (-not (Test-GameReady)) { Send-Json $ctx 200 @{ players = @(); error = 'Server is still starting' }; return }
             $r = Invoke-PalApi GET 'players' $null
             $ids = @((Get-Allow).players | ForEach-Object { $_.userId })
             $players = foreach ($p in @($r.players)) { $p | Add-Member allowed ($ids -contains $p.userId) -PassThru }
@@ -765,7 +821,12 @@ function Handle($ctx) {
         }
         'POST /api/manual/toggle' {
             $b = Read-JsonBody $req
-            Set-ManualMod ([string]$b.id) { param($m) $m.enabled = [bool]$b.enabled }
+            Set-ManualMod ([string]$b.id) {
+                param($m)
+                $m.enabled = [bool]$b.enabled
+                # Turning a rolled-back mod on again is a deliberate retry, so drop the warning
+                if ($b.enabled) { $m | Add-Member -NotePropertyName note -NotePropertyValue '' -Force }
+            }
             Write-Log "manual mod $($b.id) enabled=$([bool]$b.enabled)"
             Send-Json $ctx 200 @{ message = $(if (Get-ServerProc) { 'Saved. Restart to apply.' } else { 'Applied.' }) }
         }
@@ -849,6 +910,7 @@ while ($listener.IsListening) {
         if ((Get-Date) -ge $nextCheck) {
             try { Invoke-AllowCheck } catch { Write-Log "allowlist check failed: $($_.Exception.Message)" }
             try { Invoke-Scheduler } catch { Write-Log "scheduler failed: $($_.Exception.Message)" }
+            try { Invoke-BootWatch } catch { Write-Log "boot watch failed: $($_.Exception.Message)" }
             $nextCheck = (Get-Date).AddSeconds(10)
         }
     }
