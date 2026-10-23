@@ -22,6 +22,10 @@ $ScheduleFile = "$Root\schedule.json"
 $StateFile    = "$Root\schedule-state.json"
 $NasCredFile  = "$Root\nas.cred"
 $LockFile     = "$Root\job.lock"
+$ManualFile   = "$Root\manual-mods.json"
+$ModStore     = "$Root\mod-store"
+$Win64        = "$PalDir\Pal\Binaries\Win64"
+$Paks         = "$PalDir\Pal\Content\Paks"
 $AppId        = 2394010
 
 function Write-Log($msg) { Add-Content "$Root\panel.log" ("{0:u} {1}" -f (Get-Date), $msg) }
@@ -106,7 +110,12 @@ function Stop-PalServer {
     Get-Process PalServer, PalServer-Win64-Shipping-Cmd -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 
-function Start-PalServer { if (-not (Get-ServerProc)) { Start-ScheduledTask $TaskName } }
+function Start-PalServer {
+    if (Get-ServerProc) { return }
+    # Manual mod files can only be swapped while the server isn't holding them open
+    try { Invoke-ManualApply } catch { Write-Log "manual mod apply failed: $($_.Exception.Message)" }
+    Start-ScheduledTask $TaskName
+}
 
 function Get-Status {
     $p = Get-ServerProc
@@ -454,23 +463,180 @@ function Find-ModFolder($packageName) {
     }
 }
 
-function Install-ModZip([byte[]]$bytes) {
-    $tmp = Join-Path $env:TEMP ('palmod_' + [guid]::NewGuid())
-    New-Item -ItemType Directory $tmp | Out-Null
-    try {
-        [IO.File]::WriteAllBytes("$tmp\upload.zip", $bytes)
-        Expand-Archive "$tmp\upload.zip" "$tmp\x"
-        $info = Get-ChildItem "$tmp\x" -Recurse -Filter Info.json | Sort-Object { $_.FullName.Length } | Select-Object -First 1
-        if (-not $info) { throw 'No Info.json in the zip, so this is not a Palworld mod package' }
-        $m = Read-ModInfo $info.Directory.FullName
-        if (-not $m.packageName) { throw 'Info.json has no PackageName' }
-        $root = Get-WorkshopRoot
-        New-Item -ItemType Directory -Force $root | Out-Null
-        $existing = Find-ModFolder $m.packageName
-        if ($existing) { Remove-Item $existing -Recurse -Force }
-        Copy-Item $info.Directory.FullName (Join-Path $root ($m.packageName -replace '[^A-Za-z0-9_.-]', '_')) -Recurse
-        $m
-    } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+function Expand-Upload([byte[]]$bytes, $fileName, $dest) {
+    $ext = [IO.Path]::GetExtension($fileName).ToLower()
+    if ($ext -notin '.zip', '.rar', '.7z') { throw "Unsupported file type '$ext'. Upload a .zip, .rar, or .7z" }
+    New-Item -ItemType Directory -Force $dest | Out-Null
+    $arc = Join-Path (Split-Path $dest) "upload$ext"
+    [IO.File]::WriteAllBytes($arc, $bytes)
+    # Windows' bsdtar reads zip, rar, and 7z, and refuses absolute or ../ paths
+    $out = & "$env:windir\System32\tar.exe" -xf $arc -C $dest 2>&1 | Out-String
+    Remove-Item $arc -Force
+    if ($LASTEXITCODE -ne 0) { throw "Could not extract $fileName (is the download complete?): $($out.Trim())" }
+    if (-not (Get-ChildItem $dest -Recurse -File)) { throw "$fileName is empty (the download may be incomplete)" }
+}
+
+function Install-OfficialMod($info) {
+    $m = Read-ModInfo $info.Directory.FullName
+    if (-not $m.packageName) { throw 'Info.json has no PackageName' }
+    $root = Get-WorkshopRoot
+    New-Item -ItemType Directory -Force $root | Out-Null
+    $existing = Find-ModFolder $m.packageName
+    if ($existing) { Remove-Item $existing -Recurse -Force }
+    Copy-Item $info.Directory.FullName (Join-Path $root ($m.packageName -replace '[^A-Za-z0-9_.-]', '_')) -Recurse
+    $m
+}
+
+# ---------- Manual mods (Nexus / Vortex archives without Info.json) ----------
+function Get-ManualMods { if (Test-Path $ManualFile) { $p = ConvertFrom-Json (Get-Content $ManualFile -Raw); $p } }
+function Save-ManualMods($mods) { ConvertTo-Json -InputObject @($mods) -Depth 6 | Set-Content $ManualFile -Encoding UTF8 }
+
+function Get-Ue4ssModsDir {
+    # UE4SS 2.x kept mods in Win64\Mods; 3.x and later use Win64\ue4ss\Mods
+    if ((Test-Path "$Win64\Mods\mods.txt") -and -not (Test-Path "$Win64\ue4ss")) { "$Win64\Mods" } else { "$Win64\ue4ss\Mods" }
+}
+function Test-Ue4ss { Test-Path "$Win64\dwmapi.dll" }
+function Test-PalSchema { Test-Path "$(Get-Ue4ssModsDir)\PalSchema\dlls" }
+
+function Get-FriendlyName($fileName) {
+    $base = [IO.Path]::GetFileNameWithoutExtension($fileName)
+    # Strip Nexus/Vortex suffixes like "-375-1-12-1707402968" or " 1672 6 2026-07-10T16-39Z 5V0tE6o4G"
+    if ($base -match '^(.*?)[- ]\d+[- ][\d.]+') { $base = $Matches[1] }
+    $base.Trim(' -')
+}
+
+function Get-ManualPlan($stage) {
+    $files = @(Get-ChildItem $stage -Recurse -File | ForEach-Object { $_.FullName.Substring($stage.Length + 1).Replace('\', '/') })
+    $modsDir = Get-Ue4ssModsDir
+    $core = $files | Where-Object { $_ -match '(?i)(^|/)dwmapi\.dll$' } | Select-Object -First 1
+    $corePrefix = if ($core) { $core.Substring(0, $core.Length - 'dwmapi.dll'.Length) } else { $null }
+    # A Lua mod is any folder holding enabled.txt or Scripts/main.lua
+    $luaRoots = @($files | ForEach-Object { if ($_ -match '(?i)^(.*?)/(enabled\.txt|Scripts/main\.lua)$') { $Matches[1] } } | Sort-Object -Unique)
+    $plan = @(); $ignored = @(); $types = @{}
+    foreach ($f in $files) {
+        $low = $f.ToLower()
+        $dest = $null
+        if ($null -ne $corePrefix -and $f.StartsWith($corePrefix)) {
+            $dest = Join-Path $Win64 $f.Substring($corePrefix.Length); $types['UE4SS core'] = 1
+        } elseif ($low -match 'binaries/win64/(ue4ss/)?mods/') {
+            $rest = $f.Substring($low.IndexOf('mods/', $low.IndexOf('binaries/win64/')) + 5)
+            $dest = Join-Path $modsDir $rest
+            $types[$(if ($rest -match '(?i)^palschema/') { 'PalSchema' } else { 'Lua' })] = 1
+        } elseif ($low -match 'content/paks/') {
+            $rest = $f.Substring($low.IndexOf('content/paks/') + 13)
+            $dest = Join-Path $Paks $rest
+            $types[$(if ($rest -match '(?i)^logicmods/') { 'LogicMods' } else { 'Pak' })] = 1
+        } elseif ($lua = $luaRoots | Where-Object { $f.StartsWith("$_/") } | Select-Object -First 1) {
+            $dest = Join-Path $modsDir ((Split-Path $lua -Leaf) + '/' + $f.Substring($lua.Length + 1)); $types['Lua'] = 1
+        } elseif ($low -match '\.(pak|ucas|utoc)$') {
+            $leaf = Split-Path $f -Leaf
+            if ($low -match '(^|/)logicmods/') { $dest = Join-Path "$Paks\LogicMods" $leaf; $types['LogicMods'] = 1 }
+            else { $dest = Join-Path "$Paks\~mods" $leaf; $types['Pak'] = 1 }
+        }
+        if (-not $dest) { $ignored += $f; continue }
+        $dest = [IO.Path]::GetFullPath($dest.Replace('/', '\'))
+        if (-not $dest.StartsWith($PalDir, [StringComparison]::OrdinalIgnoreCase)) { $ignored += $f; continue }
+        $plan += [pscustomobject]@{ src = $f; dest = $dest }
+    }
+    $needs = @()
+    if (-not $types['UE4SS core'] -and ($types['Lua'] -or $types['LogicMods'] -or $types['PalSchema'])) { $needs += 'UE4SS' }
+    if ($types['PalSchema'] -and -not ($plan | Where-Object { $_.dest -match '\\PalSchema\\dlls\\' })) { $needs += 'PalSchema' }
+    [pscustomobject]@{ files = $plan; ignored = $ignored; types = @($types.Keys | Sort-Object); needs = $needs }
+}
+
+function Install-ManualMod($xdir, $fileName) {
+    $id = ([IO.Path]::GetFileNameWithoutExtension($fileName) -replace '[^A-Za-z0-9_.-]', '_')
+    if ($id.Length -gt 60) { $id = $id.Substring(0, 60) }
+    $plan = Get-ManualPlan $xdir
+    if (-not $plan.files.Count) { throw "Nothing to install: no .pak files, Lua mods, or UE4SS files found in $fileName" }
+    New-Item -ItemType Directory -Force $ModStore | Out-Null
+    $stage = Join-Path $ModStore $id
+    $mods = @(Get-ManualMods)
+    $old = $mods | Where-Object id -eq $id
+    $stale = @()
+    if ($old) {
+        # A re-upload replaces the mod; files the new version no longer has get cleaned up on apply
+        $newDests = @($plan.files | ForEach-Object dest)
+        $stale = @($old.files | ForEach-Object dest | Where-Object { $_ -notin $newDests })
+        $mods = @($mods | Where-Object id -ne $id)
+    }
+    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+    Move-Item $xdir $stage
+    $entry = [pscustomobject]@{
+        id = $id; name = (Get-FriendlyName $fileName); file = $fileName; types = $plan.types; needs = $plan.needs
+        files = @($plan.files); ignored = @($plan.ignored).Count; enabled = [bool]($old -and $old.enabled); removed = $false
+        removeFiles = $stale; added = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+    }
+    Save-ManualMods (@($mods) + $entry)
+    if (-not (Get-ServerProc)) { Invoke-ManualApply }
+    $entry
+}
+
+function Remove-EmptyParents($dir) {
+    $stop = @($PalDir, $Win64, $Paks, "$Paks\~mods", "$Paks\LogicMods", (Get-Ue4ssModsDir), "$PalDir\Pal", "$PalDir\Pal\Binaries", "$PalDir\Pal\Content")
+    while ($dir -and $dir.StartsWith($PalDir, [StringComparison]::OrdinalIgnoreCase) -and $dir -notin $stop -and (Test-Path $dir) -and -not (Get-ChildItem $dir -Force)) {
+        Remove-Item $dir -Force
+        $dir = Split-Path $dir
+    }
+}
+
+function Set-Ue4ssHeadless {
+    # The UE4SS GUI console can crash a server that has no desktop session
+    foreach ($ini in "$Win64\ue4ss\UE4SS-settings.ini", "$Win64\UE4SS-settings.ini") {
+        if (-not (Test-Path $ini)) { continue }
+        $text = Get-Content $ini -Raw
+        $new = $text -replace '(?m)^(GuiConsoleEnabled|GuiConsoleVisible)\s*=\s*\d', '$1 = 0'
+        if ($new -ne $text) { Set-Content $ini $new -NoNewline; Write-Log 'UE4SS GUI console disabled' }
+    }
+}
+
+function Invoke-ManualApply {
+    $mods = @(Get-ManualMods)
+    if (-not $mods.Count) { return }
+    $keep = @()
+    foreach ($m in $mods) {
+        foreach ($p in @($m.removeFiles)) { if ($p -and (Test-Path $p)) { Remove-Item $p -Force; Remove-EmptyParents (Split-Path $p) } }
+        $m.removeFiles = @()
+        $stage = Join-Path $ModStore $m.id
+        foreach ($f in @($m.files)) {
+            if ($m.enabled -and -not $m.removed) {
+                $src = Join-Path $stage $f.src
+                # Skip unchanged files so restarts stay fast and edited UE4SS configs aren't reverted
+                if ((Test-Path $f.dest) -and (Get-Item $f.dest).Length -eq (Get-Item $src).Length) { continue }
+                New-Item -ItemType Directory -Force (Split-Path $f.dest) | Out-Null
+                Copy-Item $src $f.dest -Force
+            } elseif (Test-Path $f.dest) {
+                Remove-Item $f.dest -Force
+                Remove-EmptyParents (Split-Path $f.dest)
+            }
+        }
+        if ($m.enabled -and -not $m.removed -and ($m.types -contains 'UE4SS core')) { Set-Ue4ssHeadless }
+        if ($m.removed) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue; Write-Log "manual mod removed $($m.id)" }
+        else { $keep += $m }
+    }
+    Save-ManualMods $keep
+}
+
+function Get-ManualView {
+    $ue4ss = Test-Ue4ss
+    $palschema = Test-PalSchema
+    foreach ($m in @(Get-ManualMods)) {
+        $deployed = @($m.files | Where-Object { Test-Path $_.dest }).Count -eq @($m.files).Count
+        [pscustomobject]@{
+            id = $m.id; name = $m.name; file = $m.file; types = @($m.types); fileCount = @($m.files).Count; ignored = $m.ignored
+            enabled = $m.enabled; removed = $m.removed; pending = ($m.removed -or ($m.enabled -ne $deployed))
+            needs = @(@($m.needs) | ForEach-Object { [pscustomobject]@{ name = $_; ok = $(if ($_ -eq 'UE4SS') { $ue4ss } else { $palschema }) } })
+        }
+    }
+}
+
+function Set-ManualMod($id, $change) {
+    $mods = @(Get-ManualMods)
+    $m = $mods | Where-Object id -eq $id
+    if (-not $m) { throw "Unknown mod $id" }
+    & $change $m
+    Save-ManualMods $mods
+    if (-not (Get-ServerProc)) { Invoke-ManualApply }
 }
 
 # ---------- HTTP ----------
@@ -589,7 +755,23 @@ function Handle($ctx) {
             Send-Json $ctx 200 @{ message = "Connected to $dest and wrote a test file. $count backup(s) there." }
         }
         'POST /api/jobs/run' { $b = Read-JsonBody $req; Start-PanelJob ([string]$b.job); Send-Json $ctx 200 @{ ok = $true } }
-        'GET /api/mods' { Send-Json $ctx 200 @{ globalEnabled = (Get-ModsGlobal); mods = @(Get-Mods); workshopRoot = (Get-WorkshopRoot); defaultRoot = $Workshop } }
+        'GET /api/mods' {
+            Send-Json $ctx 200 @{
+                globalEnabled = (Get-ModsGlobal); mods = @(Get-Mods); workshopRoot = (Get-WorkshopRoot); defaultRoot = $Workshop
+                manual = @(Get-ManualView); ue4ss = (Test-Ue4ss); palschema = (Test-PalSchema); serverRunning = [bool](Get-ServerProc)
+            }
+        }
+        'POST /api/manual/toggle' {
+            $b = Read-JsonBody $req
+            Set-ManualMod ([string]$b.id) { param($m) $m.enabled = [bool]$b.enabled }
+            Write-Log "manual mod $($b.id) enabled=$([bool]$b.enabled)"
+            Send-Json $ctx 200 @{ message = $(if (Get-ServerProc) { 'Saved. Restart to apply.' } else { 'Applied.' }) }
+        }
+        'POST /api/manual/remove' {
+            $b = Read-JsonBody $req
+            Set-ManualMod ([string]$b.id) { param($m) $m.enabled = $false; $m.removed = $true }
+            Send-Json $ctx 200 @{ message = $(if (Get-ServerProc) { 'Will be removed at the next restart.' } else { 'Removed.' }) }
+        }
         'POST /api/mods/root' {
             $b = Read-JsonBody $req
             $path = ([string]$b.path).Trim()
@@ -602,11 +784,28 @@ function Handle($ctx) {
             Send-Json $ctx 200 @{ ok = $true }
         }
         'POST /api/mods/upload' {
-            $m = Install-ModZip (Read-Body $req)
-            Write-Log "mod installed $($m.packageName) $($m.version)"
-            $msg = "Installed $($m.name) $($m.version). Enable it, then restart."
-            if (-not $m.isServer) { $msg += ' Warning: Info.json does not mark it IsServer, so it may not run on a dedicated server.' }
-            Send-Json $ctx 200 @{ message = $msg; mod = $m }
+            $fileName = [Uri]::UnescapeDataString([string]$req.Headers['X-Filename'])
+            if (-not $fileName) { $fileName = 'upload.zip' }
+            $fileName = Split-Path $fileName -Leaf
+            $tmp = Join-Path $env:TEMP ('palup_' + [guid]::NewGuid())
+            try {
+                Expand-Upload (Read-Body $req) $fileName "$tmp\x"
+                $info = Get-ChildItem "$tmp\x" -Recurse -Filter Info.json | Sort-Object { $_.FullName.Length } | Select-Object -First 1
+                if ($info) {
+                    $m = Install-OfficialMod $info
+                    Write-Log "mod installed $($m.packageName) $($m.version)"
+                    $msg = "Installed $($m.name) $($m.version). Enable it, then restart."
+                    if (-not $m.isServer) { $msg += ' Warning: Info.json does not mark it IsServer, so it may not run on a dedicated server.' }
+                    Send-Json $ctx 200 @{ message = $msg; warn = (-not $m.isServer) }
+                } else {
+                    $m = Install-ManualMod "$tmp\x" $fileName
+                    Write-Log "manual mod added $($m.id) types=$($m.types -join ',')"
+                    $msg = "Added $($m.name) ($($m.types -join ', ')). Turn it on, then restart."
+                    $missing = @($m.needs | Where-Object { ($_ -eq 'UE4SS' -and -not (Test-Ue4ss)) -or ($_ -eq 'PalSchema' -and -not (Test-PalSchema)) })
+                    if ($missing) { $msg += " Needs $($missing -join ' and ') installed first." }
+                    Send-Json $ctx 200 @{ message = $msg; warn = [bool]$missing }
+                }
+            } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
         }
         'POST /api/mods/toggle' {
             $b = Read-JsonBody $req

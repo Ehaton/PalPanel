@@ -73,6 +73,25 @@ On the Maintenance tab, set the share folder (for example `\\192.168.1.171\backu
 
 ## Mods
 
+### Manual mods (Nexus / Vortex downloads)
+
+Upload the `.zip`, `.rar`, or `.7z` exactly as downloaded. The panel extracts it with Windows' built-in `tar` and places files by layout:
+
+| Archive contains | Installed to | Needs |
+|---|---|---|
+| `dwmapi.dll` + `ue4ss\` (UE4SS itself) | `Pal\Binaries\Win64\` (GUI console turned off for headless servers) | — |
+| a folder with `enabled.txt` or `Scripts\main.lua` | `Pal\Binaries\Win64\ue4ss\Mods\<folder>\` | UE4SS |
+| `.pak` files | `Pal\Content\Paks\~mods\` | — |
+| `LogicMods\*.pak` | `Pal\Content\Paks\LogicMods\` | UE4SS |
+| `Pal\Binaries\...` or `Pal\Content\...` paths | the same paths under the server | depends |
+| `ue4ss\Mods\PalSchema\mods\...` | PalSchema mods folder | UE4SS + PalSchema |
+
+Archives are kept in `mod-store\`, and files are copied in or removed only while the server is stopped (the next start or restart), so nothing is locked mid-game. For Lua mods, upload [UE4SS for Palworld](https://github.com/UE4SS-RE/RE-UE4SS/releases) (`UE4SS-Palworld.zip`) first.
+
+Visual or UI mods (lighting, maps, graphics, HUD) only do anything on each player's own PC. Mods that add buildings or items generally need to be on every player's client too, and console players can't install mods.
+
+### Official loader (Workshop packages with Info.json)
+
 Palworld's official mod loader (Windows server only) reads `Mods\PalModSettings.ini` at startup and installs every enabled package from the Workshop folder into the game folder according to its `Info.json` `InstallRule` types (Paks, Lua, LogicMods, UE4SS, PalSchema). Only rules marked `"IsServer": true` apply to a dedicated server, and Lua/LogicMods mods also need the UE4SS core package enabled.
 
 The **Workshop folder** setting on the Mods tab sets `WorkshopRootDir`. The simplest setup is to subscribe to mods in the Steam client on the server machine and point this at `C:\Program Files (x86)\Steam\steamapps\workshop\content\1623730`. Mods there are listed automatically; Remove only disables them, because Steam owns those files.

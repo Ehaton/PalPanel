@@ -4,3 +4,5 @@ schedule.json
 schedule-state.json
 nas.cred
 job.lock
+mod-store/
+manual-mods.json

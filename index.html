@@ -328,7 +328,7 @@ tr:last-child td { border-bottom: 0; }
     <!-- Mods -->
     <section id="mods">
       <div class="page-head">
-        <div><h1>Mods</h1><p>Server-side mods from Info.json packages. Changes apply after a restart.</p></div>
+        <div><h1>Mods</h1><p>Nexus/Vortex downloads and Workshop packages. Changes apply after a restart.</p></div>
         <div class="row">
           <label class="switch"><input type="checkbox" id="modsGlobal"><span class="track"></span><span>Mods enabled</span></label>
           <button class="btn primary" data-act="restart"><svg class="i"><use href="#i-restart"/></svg>Restart to apply</button>
@@ -337,11 +337,17 @@ tr:last-child td { border-bottom: 0; }
       <div class="card">
         <div class="drop" id="drop">
           <svg class="i"><use href="#i-upload"/></svg>
-          <b>Drop mod .zip files here</b>
-          <span class="muted">or click to choose. Each zip needs an Info.json; only mods marked IsServer run on a dedicated server.</span>
-          <input type="file" id="file" accept=".zip" multiple hidden>
+          <b>Drop mod files here</b>
+          <span class="muted">or click to choose. .zip, .rar, and .7z from Nexus/Vortex or Steam Workshop packages (Info.json) all work.</span>
+          <input type="file" id="file" accept=".zip,.rar,.7z" multiple hidden>
         </div>
       </div>
+      <div class="card-head" style="margin:6px 0 12px">
+        <h2>Manual mods <span class="muted">(Nexus / Vortex)</span></h2>
+        <div class="row"><span id="ue4ssPill" class="pill"></span><span id="palschemaPill" class="pill"></span></div>
+      </div>
+      <div class="mods" id="manualList"></div>
+      <div class="card-head" style="margin:24px 0 12px"><h2>Workshop packages <span class="muted">(Info.json)</span></h2></div>
       <div class="mods" id="mlist"></div>
       <div class="card" style="margin-top:18px">
         <div class="card-head"><h2>Workshop folder</h2></div>
@@ -478,7 +484,7 @@ const fail = e => toast(e.message, true);
 async function api(path, body, raw) {
   if (DEMO) return demoApi(path, body);
   const o = { method: (body === undefined && !raw) ? 'GET' : 'POST', headers: { 'X-Panel': '1' } };
-  if (raw) { o.body = raw.data; o.headers['Content-Type'] = 'application/octet-stream'; }
+  if (raw) { o.body = raw.data; o.headers['Content-Type'] = 'application/octet-stream'; if (raw.name) o.headers['X-Filename'] = encodeURIComponent(raw.name); }
   else if (body !== undefined) { o.body = JSON.stringify(body); o.headers['Content-Type'] = 'application/json'; }
   const r = await fetch(path, o);
   const j = await r.json().catch(() => ({}));
@@ -802,8 +808,40 @@ async function loadMods() {
           el('span', { className: 'badge ' + (md.isServer ? 'ok' : 'no'), textContent: md.isServer ? 'Server mod' : 'Not marked IsServer' })),
         el('div', { className: 'row', style: 'justify-content:flex-end' }, del)));
     }
-    if (!m.mods.length) list.append(el('div', { className: 'empty', style: 'grid-column:1/-1', textContent: 'No mods installed yet.' }));
+    if (!m.mods.length) list.append(el('div', { className: 'empty', style: 'grid-column:1/-1', textContent: 'No Workshop packages installed.' }));
+    renderManual(m);
   } catch (e) { fail(e); }
+}
+
+function renderManual(m) {
+  const pill = (id, ok, label) => { const p = $(id); p.className = 'pill ' + (ok ? 'on' : 'warn'); p.textContent = label + (ok ? ' installed' : ' not installed'); };
+  pill('#ue4ssPill', m.ue4ss, 'UE4SS');
+  pill('#palschemaPill', m.palschema, 'PalSchema');
+  $('#navMods').textContent = m.mods.length + m.manual.length;
+  const list = $('#manualList');
+  list.replaceChildren();
+  for (const md of m.manual) {
+    const cb = el('input', { type: 'checkbox', checked: md.enabled, disabled: md.removed });
+    cb.onchange = () => api('/api/manual/toggle', { id: md.id, enabled: cb.checked })
+      .then(r => { toast(r.message); loadMods(); })
+      .catch(e => { cb.checked = !cb.checked; fail(e); });
+    const del = el('button', { className: 'btn sm danger', textContent: 'Remove', disabled: md.removed });
+    del.onclick = () => {
+      if (confirm('Remove ' + md.name + '?'))
+        busy(del, api('/api/manual/remove', { id: md.id }).then(r => { toast(r.message); loadMods(); }).catch(fail));
+    };
+    const badges = el('div', { className: 'row' }, ...md.types.map(t => el('span', { className: 'badge', textContent: t })),
+      ...md.needs.map(n => el('span', { className: 'badge ' + (n.ok ? 'ok' : 'no'), textContent: (n.ok ? '' : 'Needs ') + n.name })));
+    if (md.removed) badges.append(el('span', { className: 'badge no', textContent: 'Removing at restart' }));
+    else if (md.pending) badges.append(el('span', { className: 'badge no', textContent: 'Restart to apply' }));
+    list.append(el('div', { className: 'mod' },
+      el('div', { className: 'top' },
+        el('div', {}, el('div', { className: 'title', textContent: md.name }), el('div', { className: 'mono muted', textContent: md.fileCount + ' file' + (md.fileCount === 1 ? '' : 's') })),
+        el('label', { className: 'switch' }, cb, el('span', { className: 'track' }))),
+      badges,
+      el('div', { className: 'row', style: 'justify-content:flex-end' }, del)));
+  }
+  if (!m.manual.length) list.append(el('div', { className: 'empty', style: 'grid-column:1/-1', textContent: 'No manual mods yet. Upload UE4SS first if you have Lua or LogicMods mods.' }));
 }
 
 let defaultRoot = '';
@@ -827,9 +865,9 @@ file.onchange = () => { upload(file.files); file.value = ''; };
 
 async function upload(files) {
   for (const f of files) {
-    if (!f.name.toLowerCase().endsWith('.zip')) { toast(f.name + ' is not a .zip', true); continue; }
+    if (!/\.(zip|rar|7z)$/i.test(f.name)) { toast(f.name + ' is not a .zip, .rar, or .7z', true); continue; }
     toast('Uploading ' + f.name + '…');
-    try { const r = await api('/api/mods/upload', undefined, { data: f }); toast(r.message, !r.mod.isServer); }
+    try { const r = await api('/api/mods/upload', undefined, { data: f, name: f.name }); toast(r.message, r.warn); }
     catch (e) { toast(f.name + ': ' + e.message, true); }
   }
   loadMods();
@@ -916,7 +954,13 @@ function demoApi(path, body) {
       { name: 'Lamball Larry', userId: 'xbox_2535400000000002', added: '2026-10-22' } ],
       blocked: [{ name: 'RandoRaider', userId: 'steam_76561198000000999', at: '2026-10-22 19:41' }] },
     mods: { globalEnabled: true, workshopRoot: 'C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\1623730',
-      defaultRoot: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\PalServer\\Mods\\Workshop', mods: [
+      defaultRoot: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\PalServer\\Mods\\Workshop', ue4ss: true, palschema: false,
+      manual: [
+        { id: 'ue4ss', name: 'UE4SS-Palworld', types: ['UE4SS core'], needs: [], fileCount: 41, enabled: true, removed: false, pending: false },
+        { id: 'w', name: 'Increase carry weight capacity', types: ['Lua'], needs: [{ name: 'UE4SS', ok: true }], fileCount: 3, enabled: true, removed: false, pending: false },
+        { id: 's', name: 'All Storage Slots x10', types: ['Pak'], needs: [], fileCount: 1, enabled: true, removed: false, pending: true },
+        { id: 'e', name: 'William_MoreEyes_PalSchema', types: ['Pak', 'PalSchema'], needs: [{ name: 'UE4SS', ok: true }, { name: 'PalSchema', ok: false }], fileCount: 2, enabled: false, removed: false, pending: false } ],
+      mods: [
       { name: 'Better Bases', packageName: 'BetterBases', version: '1.2.0', author: 'pal-dev', isServer: true, enabled: true },
       { name: 'Fast Travel Anywhere', packageName: 'FastTravelAnywhere', version: '0.9.1', author: 'wanderer', isServer: true, enabled: false },
       { name: 'Pretty HUD', packageName: 'PrettyHUD', version: '2.0.0', author: '', isServer: false, enabled: false } ] },
