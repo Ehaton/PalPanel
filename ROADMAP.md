@@ -1,6 +1,6 @@
 # PalPanel roadmap
 
-PalPanel is a self-hosted, open-source (AGPL-3.0) admin panel for Palworld dedicated servers. It is being rebuilt from the original PowerShell panel (`legacy/`) into a single Go program that runs on Windows, Linux, and Docker. The legacy panel keeps working until PalPanel reaches feature parity.
+PalPanel is a self-hosted, open-source (AGPL-3.0) admin panel for Palworld dedicated servers. It is being rebuilt from the original PowerShell panel (`legacy/`) into a single Go program that runs on Windows, Linux, and Docker. PalPanel reached parity and replaced the legacy panel in production.
 
 Status: ✅ done · 🚧 in progress · ⬜ planned
 
@@ -23,7 +23,7 @@ Status: ✅ done · 🚧 in progress · ⬜ planned
 - ✅ Mods: .zip/.rar/.7z (pure Go, works on Linux), Workshop packages, staged installs, startup watchdog with rollback
 - ✅ Maintenance: daily restart with warnings, backups with NAS copy (pure-Go SMB, encrypted password) and retention, SteamCMD updates
 - ✅ `palpanel import-legacy` imports the legacy panel's data (tested against a live install)
-- ⬜ Switch the production server from the legacy panel to PalPanel
+- ✅ Switch the production server from the legacy panel to PalPanel
 
 ## Milestone 3: Community features
 - ⬜ Discord webhooks: joins/leaves, crashes, backups, updates, rollbacks
