@@ -594,14 +594,31 @@ function Initialize-Roster {
     if (Test-Path $PlayersFile) {
         foreach ($p in @(ConvertFrom-Json (Get-Content $PlayersFile -Raw))) { if ($p.playerId) { $script:Roster[$p.playerId] = $p } }
     }
-    # Seed approved players and admins so friends appear before their next visit
-    foreach ($a in @((Get-Allow).players)) {
-        if (-not ($script:Roster.Values | Where-Object userId -eq $a.userId)) { $script:Roster["user:$($a.userId)"] = New-RosterEntry "user:$($a.userId)" $a.userId $a.name }
-    }
+    # Seed admins (known player IDs) before approved players (only user IDs) so neither duplicates the other
     foreach ($r in @(Get-Roles)) {
         $key = ConvertTo-PlayerKey $r.playerId
         if (-not $script:Roster.ContainsKey($key)) { $script:Roster[$key] = New-RosterEntry $key $r.userId $r.name }
     }
+    foreach ($a in @((Get-Allow).players)) {
+        if (-not ($script:Roster.Values | Where-Object userId -eq $a.userId)) { $script:Roster["user:$($a.userId)"] = New-RosterEntry "user:$($a.userId)" $a.userId $a.name }
+    }
+    # Drop user-ID placeholders once the same player has a real player-ID record
+    foreach ($k in @($script:Roster.Keys | Where-Object { $_ -like 'user:*' })) {
+        $uid = $script:Roster[$k].userId
+        if ($script:Roster.Values | Where-Object { $_.userId -eq $uid -and $_.playerId -notlike 'user:*' }) { $script:Roster.Remove($k) }
+    }
+    # Backfill from save files: created ~ first seen, last written ~ last seen
+    $world = Get-ChildItem "$PalDir\Pal\Saved\SaveGames\0" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($world) {
+        foreach ($f in Get-ChildItem "$($world.FullName)\Players" -Filter '*.sav' -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -match '^[0-9A-Fa-f]{32}$' }) {
+            $key = $f.BaseName.ToUpper()
+            if (-not $script:Roster.ContainsKey($key)) { $script:Roster[$key] = New-RosterEntry $key $null 'Unknown (from save file)' }
+            $e = $script:Roster[$key]
+            if (-not $e.firstSeen) { $e.firstSeen = $f.CreationTime.ToString('s') }
+            if (-not $e.lastSeen) { $e.lastSeen = $f.LastWriteTime.ToString('s') }
+        }
+    }
+    Save-Roster
 }
 
 function Save-Roster { ConvertTo-Json -InputObject @($script:Roster.Values) -Depth 4 | Set-Content $PlayersFile -Encoding UTF8 }
@@ -648,6 +665,12 @@ function Invoke-PlayerTracker {
         $seen[$key] = $true
         $e = Find-RosterEntry $key $p.userId
         if (-not $e) { $e = New-RosterEntry $key $p.userId $p.name; $script:Roster[$key] = $e }
+        # A save-file record and an allow-list placeholder are the same person; keep one
+        $seed = "user:$($p.userId)"
+        if ($script:Roster.ContainsKey($seed)) {
+            if (-not $e.note) { $e.note = $script:Roster[$seed].note }
+            $script:Roster.Remove($seed)
+        }
         if (-not $e.firstSeen) { $e.firstSeen = $now.ToString('s') }
         if (-not $script:OnlineNow.ContainsKey($key)) { $e.sessions = [int]$e.sessions + 1; Add-PlayerEvent 'joined' $e }
         else { $e.playMinutes = [double]$e.playMinutes + $elapsed }
