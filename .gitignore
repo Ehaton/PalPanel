@@ -9,3 +9,9 @@ manual-mods.json
 roles.json
 players.json
 player-events.log
+
+# PalPanel build output and local runtime data
+dist/
+data/
+palpanel.json
+*.db
