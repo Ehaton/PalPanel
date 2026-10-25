@@ -37,6 +37,7 @@ var version = "dev"
 func main() {
 	configPath := flag.String("config", "palpanel.json", "path to the config file (created with defaults if missing)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	logFile := flag.String("log", "", "append the log to this file instead of stderr (for services, whose console output is lost)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage:\n  palpanel [-config palpanel.json]\n  palpanel [-config palpanel.json] passwd <username>        reset a password\n  palpanel [-config palpanel.json] import-legacy <dir>     import the PowerShell panel's data\n\n")
 		flag.PrintDefaults()
@@ -45,6 +46,14 @@ func main() {
 	if *showVersion {
 		fmt.Println("palpanel", version)
 		return
+	}
+	if *logFile != "" {
+		f, err := os.OpenFile(*logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer f.Close()
+		log.SetOutput(f)
 	}
 
 	cfg, created, err := config.Load(*configPath)
