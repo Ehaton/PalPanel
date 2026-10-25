@@ -7,3 +7,5 @@ job.lock
 mod-store/
 manual-mods.json
 roles.json
+players.json
+player-events.log

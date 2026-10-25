@@ -27,6 +27,8 @@ $NasCredFile  = "$Root\nas.cred"
 $LockFile     = "$Root\job.lock"
 $ManualFile   = "$Root\manual-mods.json"
 $RolesFile    = "$Root\roles.json"
+$PlayersFile  = "$Root\players.json"
+$EventsFile   = "$Root\player-events.log"
 $ModStore     = "$Root\mod-store"
 $Win64        = "$PalDir\Pal\Binaries\Win64"
 $Paks         = "$PalDir\Pal\Content\Paks"
@@ -573,6 +575,129 @@ function Set-PlayerRole($playerId, $userId, $name, $role) {
     Install-RolesMod
 }
 
+# ---------- Player history ----------
+# Every player the server sees gets a record (first/last seen, playtime, sessions, level, notes),
+# kept in memory and saved to players.json. Joins and leaves go to player-events.log.
+$script:Roster = @{}
+$script:OnlineNow = @{}
+$script:LastTrack = $null
+
+function New-RosterEntry($key, $userId, $name) {
+    [pscustomobject]@{
+        playerId = $key; userId = $userId; name = $name; names = @($name | Where-Object { $_ })
+        firstSeen = $null; lastSeen = $null; playMinutes = 0.0; sessions = 0
+        level = $null; buildings = $null; ping = $null; ip = $null; note = ''; banned = $false
+    }
+}
+
+function Initialize-Roster {
+    if (Test-Path $PlayersFile) {
+        foreach ($p in @(ConvertFrom-Json (Get-Content $PlayersFile -Raw))) { if ($p.playerId) { $script:Roster[$p.playerId] = $p } }
+    }
+    # Seed approved players and admins so friends appear before their next visit
+    foreach ($a in @((Get-Allow).players)) {
+        if (-not ($script:Roster.Values | Where-Object userId -eq $a.userId)) { $script:Roster["user:$($a.userId)"] = New-RosterEntry "user:$($a.userId)" $a.userId $a.name }
+    }
+    foreach ($r in @(Get-Roles)) {
+        $key = ConvertTo-PlayerKey $r.playerId
+        if (-not $script:Roster.ContainsKey($key)) { $script:Roster[$key] = New-RosterEntry $key $r.userId $r.name }
+    }
+}
+
+function Save-Roster { ConvertTo-Json -InputObject @($script:Roster.Values) -Depth 4 | Set-Content $PlayersFile -Encoding UTF8 }
+
+function Add-PlayerEvent($kind, $e) {
+    Add-Content $EventsFile ('{0}|{1}|{2}|{3}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $kind, $e.name, $e.playerId)
+}
+
+function Find-RosterEntry($key, $userId) {
+    if ($script:Roster.ContainsKey($key)) { return $script:Roster[$key] }
+    # A seeded entry is keyed by user ID until the player is first seen in game
+    $seed = "user:$userId"
+    if ($userId -and $script:Roster.ContainsKey($seed)) {
+        $e = $script:Roster[$seed]
+        $script:Roster.Remove($seed)
+        $e.playerId = $key
+        $script:Roster[$key] = $e
+        return $e
+    }
+    $null
+}
+
+function Invoke-PlayerTracker {
+    $now = Get-Date
+    if (-not (Get-ServerProc) -or -not (Test-GameReady)) {
+        # Everyone online was disconnected by the server going down
+        if ($script:OnlineNow.Count) {
+            foreach ($k in @($script:OnlineNow.Keys)) { if ($script:Roster[$k]) { Add-PlayerEvent 'left (server stopped)' $script:Roster[$k] } }
+            $script:OnlineNow = @{}
+            Save-Roster
+        }
+        $script:LastTrack = $null
+        return
+    }
+    $list = @((Invoke-PalApi GET 'players' $null).players)
+    # Only count playtime across consecutive checks, not across panel or server downtime
+    $elapsed = if ($script:LastTrack) { ($now - $script:LastTrack).TotalMinutes } else { 0 }
+    if ($elapsed -gt 1) { $elapsed = 0 }
+    $script:LastTrack = $now
+    $seen = @{}
+    foreach ($p in $list) {
+        $key = ConvertTo-PlayerKey $p.playerId
+        if ($key.Length -ne 32) { continue }
+        $seen[$key] = $true
+        $e = Find-RosterEntry $key $p.userId
+        if (-not $e) { $e = New-RosterEntry $key $p.userId $p.name; $script:Roster[$key] = $e }
+        if (-not $e.firstSeen) { $e.firstSeen = $now.ToString('s') }
+        if (-not $script:OnlineNow.ContainsKey($key)) { $e.sessions = [int]$e.sessions + 1; Add-PlayerEvent 'joined' $e }
+        else { $e.playMinutes = [double]$e.playMinutes + $elapsed }
+        if ($p.name -and $p.name -ne $e.name) { $e.name = $p.name }
+        if ($p.name -and @($e.names) -notcontains $p.name) { $e.names = @(@($e.names) + $p.name) }
+        $e.userId = $p.userId; $e.lastSeen = $now.ToString('s')
+        $e.level = $p.level; $e.buildings = $p.building_count; $e.ping = [int]$p.ping; $e.ip = $p.ip
+    }
+    foreach ($k in @($script:OnlineNow.Keys)) { if (-not $seen[$k] -and $script:Roster[$k]) { Add-PlayerEvent 'left' $script:Roster[$k] } }
+    $changed = $seen.Count -or $script:OnlineNow.Count
+    $script:OnlineNow = $seen
+    if ($changed) { Save-Roster }
+}
+
+function Get-BannedUserIds {
+    $file = "$PalDir\Pal\Saved\SaveGames\banlist.txt"
+    if (Test-Path $file) { @(Get-Content $file | ForEach-Object { $_.Trim() } | Where-Object { $_ }) } else { @() }
+}
+
+function Get-RosterView {
+    $allowed = @((Get-Allow).players | ForEach-Object { $_.userId })
+    $admins = @(Get-Roles | ForEach-Object { ConvertTo-PlayerKey $_.playerId })
+    $banned = Get-BannedUserIds
+    foreach ($e in $script:Roster.Values) {
+        [pscustomobject]@{
+            playerId = $e.playerId; userId = $e.userId; name = $e.name; names = @($e.names)
+            online = $script:OnlineNow.ContainsKey($e.playerId)
+            firstSeen = $e.firstSeen; lastSeen = $e.lastSeen; playMinutes = [math]::Round([double]$e.playMinutes); sessions = [int]$e.sessions
+            level = $e.level; buildings = $e.buildings; ping = $e.ping; ip = $e.ip; note = [string]$e.note
+            allowed = ($allowed -contains $e.userId); role = $(if ($admins -contains $e.playerId) { 'admin' } else { 'player' })
+            banned = ([bool]$e.banned -or ($banned -contains $e.userId))
+        }
+    }
+}
+
+function Get-PlayerEvents([int]$count = 60) {
+    if (-not (Test-Path $EventsFile)) { return }
+    $lines = @(Get-Content $EventsFile -Tail $count)
+    [array]::Reverse($lines)
+    foreach ($l in $lines) {
+        $f = $l -split '\|', 4
+        if ($f.Count -eq 4) { [pscustomobject]@{ at = $f[0]; kind = $f[1]; name = $f[2]; playerId = $f[3] } }
+    }
+}
+
+function Set-RosterFlag($userId, $prop, $value) {
+    foreach ($e in @($script:Roster.Values | Where-Object userId -eq $userId)) { $e.$prop = $value }
+    Save-Roster
+}
+
 # ---------- Mods ----------
 function Get-ModLines { if (Test-Path $ModIni) { @(Get-Content $ModIni) } else { @('[PalModSettings]') } }
 function Get-ActiveMods { @(Get-ModLines | Where-Object { $_ -match '^ActiveModList=' } | ForEach-Object { $_.Substring(14).Trim() }) }
@@ -904,6 +1029,25 @@ function Handle($ctx) {
             }
             Invoke-PalApi POST $name $payload | Out-Null
             Write-Log "$name $($payload | ConvertTo-Json -Compress)"
+            if ($name -in 'ban', 'unban') { Set-RosterFlag ([string]$b.userid) 'banned' ($name -eq 'ban') }
+            Send-Json $ctx 200 @{ ok = $true }
+        }
+        'GET /api/roster' { Send-Json $ctx 200 @{ players = @(Get-RosterView); events = @(Get-PlayerEvents) } }
+        'POST /api/roster/note' {
+            $b = Read-JsonBody $req
+            $e = $script:Roster[[string]$b.playerId]
+            if (-not $e) { throw 'Unknown player' }
+            $e.note = ([string]$b.note).Substring(0, [Math]::Min(1000, ([string]$b.note).Length))
+            Save-Roster
+            Send-Json $ctx 200 @{ ok = $true }
+        }
+        'POST /api/roster/forget' {
+            # Removes only the panel's history record; the player's save and bans are untouched
+            $b = Read-JsonBody $req
+            if ($script:OnlineNow.ContainsKey([string]$b.playerId)) { throw 'That player is online right now' }
+            [void]$script:Roster.Remove([string]$b.playerId)
+            Save-Roster
+            Write-Log "forgot player $($b.playerId)"
             Send-Json $ctx 200 @{ ok = $true }
         }
         'POST /api/server/start'   { Start-PalServer; Write-Log 'start'; Send-Json $ctx 200 @{ message = 'Server starting. It takes about 30 seconds to come up.' } }
@@ -1033,6 +1177,8 @@ function Handle($ctx) {
 
 if ($Job) { Invoke-PanelJob $Job; exit }
 
+try { Initialize-Roster } catch { Write-Log "player history load failed: $($_.Exception.Message)" }
+
 $listener = New-Object System.Net.HttpListener
 $listener.Prefixes.Add("http://+:$Port/")
 $listener.Start()
@@ -1046,6 +1192,7 @@ while ($listener.IsListening) {
             try { Invoke-AllowCheck } catch { Write-Log "allowlist check failed: $($_.Exception.Message)" }
             try { Invoke-Scheduler } catch { Write-Log "scheduler failed: $($_.Exception.Message)" }
             try { Invoke-BootWatch } catch { Write-Log "boot watch failed: $($_.Exception.Message)" }
+            try { Invoke-PlayerTracker } catch { Write-Log "player tracker failed: $($_.Exception.Message)" }
             $nextCheck = (Get-Date).AddSeconds(10)
         }
     }
