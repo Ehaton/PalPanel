@@ -20,8 +20,14 @@ import (
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/auth"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/config"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/jobs"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/legacy"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/maint"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/mods"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/monitor"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/players"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/server"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/store"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/ue4ss"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/web"
 )
 
@@ -32,7 +38,7 @@ func main() {
 	configPath := flag.String("config", "palpanel.json", "path to the config file (created with defaults if missing)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage:\n  palpanel [-config palpanel.json]\n  palpanel [-config palpanel.json] passwd <username>   reset a password\n\n")
+		fmt.Fprintf(os.Stderr, "Usage:\n  palpanel [-config palpanel.json]\n  palpanel [-config palpanel.json] passwd <username>        reset a password\n  palpanel [-config palpanel.json] import-legacy <dir>     import the PowerShell panel's data\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -61,6 +67,20 @@ func main() {
 	}
 	defer st.Close()
 
+	if flag.Arg(0) == "import-legacy" {
+		if flag.Arg(1) == "" {
+			log.Fatal(`usage: palpanel import-legacy <folder of the PowerShell panel, e.g. C:\PalPanel>`)
+		}
+		rep, err := legacy.Import(context.Background(), flag.Arg(1), st, filepath.Join(dataDir, "mod-store"))
+		for _, l := range rep.Lines {
+			fmt.Println(l)
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		st.Audit(context.Background(), "console", "import legacy panel", flag.Arg(1), strings.Join(rep.Lines, "; "), "local")
+		return
+	}
 	if flag.Arg(0) == "passwd" {
 		if err := resetPassword(st, flag.Arg(1)); err != nil {
 			log.Fatal(err)
@@ -85,7 +105,11 @@ func run(cfg config.Config, st *store.Store, dataDir string) error {
 		return err
 	}
 
-	srv := &api.Server{Cfg: cfg, Store: st, Mgr: mgr, Jobs: jobs.New(st), Static: web.FS(), Version: version}
+	srv := buildServer(cfg, st, mgr, dataDir)
+	if err := srv.Players.Seed(ctx); err != nil {
+		log.Printf("seed player history: %v", err)
+	}
+	go srv.Monitor.Run(ctx)
 	if n, err := st.CountUsers(ctx); err != nil {
 		return err
 	} else if n == 0 {
@@ -135,6 +159,34 @@ func run(cfg config.Config, st *store.Store, dataDir string) error {
 		return hs.Shutdown(shutdownCtx)
 	}
 	return nil
+}
+
+// buildServer wires the services together.
+func buildServer(cfg config.Config, st *store.Store, mgr *server.Manager, dataDir string) *api.Server {
+	runner := jobs.New(st)
+	ue := ue4ss.For(cfg.Server.PalDir)
+	modMgr := &mods.Manager{Store: st, UE: ue, StoreDir: filepath.Join(dataDir, "mod-store")}
+	playerSvc := players.New(st, ue, mgr.API)
+	backupDir := cfg.BackupDir
+	if backupDir == "" {
+		backupDir = filepath.Join(dataDir, "backups")
+	}
+	maintSvc := &maint.Service{Store: st, Mgr: mgr, Jobs: runner, BackupDir: backupDir,
+		Secrets: maint.Secrets{KeyFile: filepath.Join(dataDir, "secret.key")},
+		Steam:   maint.SteamCMD{Dir: filepath.Join(dataDir, "steamcmd")}}
+	// Mod files and the roles script can only change while the server is stopped
+	mgr.BeforeStart = func(ctx context.Context) {
+		if err := modMgr.Apply(ctx); err != nil {
+			log.Printf("apply mods: %v", err)
+		}
+		if _, err := playerSvc.SyncRoles(ctx); err != nil {
+			log.Printf("roles script: %v", err)
+		}
+	}
+	mon := &monitor.Monitor{Store: st, Mgr: mgr, Players: playerSvc, Mods: modMgr, Maint: maintSvc, Jobs: runner,
+		BootTimeout: 180 * time.Second, Interval: 10 * time.Second}
+	return &api.Server{Cfg: cfg, Store: st, Mgr: mgr, Jobs: runner, Players: playerSvc, Mods: modMgr, Maint: maintSvc,
+		Monitor: mon, Static: web.FS(), Version: version}
 }
 
 // resetPassword is the recovery path for a locked-out Owner: palpanel passwd <username>.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/jobs"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/monitor"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/server"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/settings"
 )
@@ -21,9 +22,10 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, rq *req) error {
 	st := s.Mgr.Status(r.Context())
 	return ok(w, struct {
 		server.Status
-		Job         *jobs.Active `json:"job"`
-		BootTimeout int          `json:"bootTimeout"`
-	}{st, s.Jobs.Current(), bootTimeout})
+		Job         *jobs.Active      `json:"job"`
+		BootTimeout int               `json:"bootTimeout"`
+		BootNote    *monitor.BootNote `json:"bootNote"`
+	}{st, s.Jobs.Current(), bootTimeout, s.Monitor.Note(r.Context())})
 }
 
 func (s *Server) players(w http.ResponseWriter, r *http.Request, rq *req) error {
@@ -33,11 +35,15 @@ func (s *Server) players(w http.ResponseWriter, r *http.Request, rq *req) error 
 	if !s.Mgr.Ready(r.Context()) {
 		return ok(w, map[string]any{"players": []any{}, "error": "Server is still starting"})
 	}
-	players, err := s.Mgr.API.Players(r.Context())
+	list, err := s.Mgr.API.Players(r.Context())
 	if err != nil {
 		return err
 	}
-	return ok(w, map[string]any{"players": players})
+	decorated, err := s.decoratePlayers(r, list)
+	if err != nil {
+		return err
+	}
+	return ok(w, map[string]any{"players": decorated})
 }
 
 func (s *Server) announce(w http.ResponseWriter, r *http.Request, rq *req) error {
@@ -92,6 +98,7 @@ func (s *Server) ban(w http.ResponseWriter, r *http.Request, rq *req) error {
 	if err := s.Mgr.API.Ban(r.Context(), b.UserID, b.Message); err != nil {
 		return err
 	}
+	s.Store.SetBannedByUser(r.Context(), b.UserID, true)
 	s.audit(r, rq, "ban", b.UserID, b.Message)
 	return ok(w, map[string]bool{"ok": true})
 }
@@ -104,6 +111,7 @@ func (s *Server) unban(w http.ResponseWriter, r *http.Request, rq *req) error {
 	if err := s.Mgr.API.Unban(r.Context(), b.UserID); err != nil {
 		return err
 	}
+	s.Store.SetBannedByUser(r.Context(), b.UserID, false)
 	s.audit(r, rq, "unban", b.UserID, "")
 	return ok(w, map[string]bool{"ok": true})
 }

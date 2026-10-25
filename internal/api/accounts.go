@@ -116,9 +116,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, rq *req) error {
 		"user":    map[string]any{"username": rq.user.Username, "role": rq.role.String(), "rank": int(rq.role)},
 		"csrf":    rq.sess.CSRF,
 		"version": s.Version,
-		// Features the UI should show; Milestone 2 brings the rest back
 		"features": map[string]bool{"players": true, "settings": true, "users": true, "audit": true,
-			"mods": false, "maintenance": false, "allowlist": false, "roles": false, "roster": false},
+			"mods": true, "maintenance": true, "allowlist": true, "roles": true, "roster": true},
 	})
 }
 

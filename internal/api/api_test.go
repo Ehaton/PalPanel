@@ -12,8 +12,13 @@ import (
 
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/config"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/jobs"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/maint"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/mods"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/monitor"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/players"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/server"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/store"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/ue4ss"
 )
 
 const setupToken = "test-setup-token"
@@ -32,8 +37,14 @@ func newTestServer(t *testing.T) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Cfg: cfg, Store: st, Mgr: mgr, Jobs: jobs.New(st), SetupToken: setupToken, Version: "test",
-		Static: fstest.MapFS{"index.html": {Data: []byte("app")}, "login.html": {Data: []byte("login")}, "setup.html": {Data: []byte("setup")}}}
+	runner := jobs.New(st)
+	ue := ue4ss.For(t.TempDir())
+	modMgr := &mods.Manager{Store: st, UE: ue, StoreDir: t.TempDir()}
+	maintSvc := &maint.Service{Store: st, Mgr: mgr, Jobs: runner, BackupDir: t.TempDir(), Secrets: maint.Secrets{KeyFile: filepath.Join(t.TempDir(), "k")}}
+	s := &Server{Cfg: cfg, Store: st, Mgr: mgr, Jobs: runner, SetupToken: setupToken, Version: "test",
+		Players: players.New(st, ue, mgr.API), Mods: modMgr, Maint: maintSvc,
+		Monitor: &monitor.Monitor{Store: st, Mgr: mgr, Mods: modMgr, Maint: maintSvc, Jobs: runner},
+		Static:  fstest.MapFS{"index.html": {Data: []byte("app")}, "login.html": {Data: []byte("login")}, "setup.html": {Data: []byte("setup")}}}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return ts

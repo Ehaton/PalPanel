@@ -4,12 +4,16 @@ A free, open-source, self-hosted admin panel for Palworld dedicated servers. One
 
 ![Dashboard](docs/dashboard.jpg)
 
-> **Status: early development (Milestone 1).** The Go rewrite is replacing the original PowerShell panel in [`legacy/`](legacy/), which has more features today. See [ROADMAP.md](ROADMAP.md).
+> **Status: early development (Milestone 2 done).** PalPanel now matches the original PowerShell panel in [`legacy/`](legacy/); see [ROADMAP.md](ROADMAP.md) for what's next.
 
 ## Features
 
 - **Dashboard:** live server FPS, frame time, memory, players, in-game day, bases; start, stop, and restart that save the world and warn players first, and run in the background so the panel never freezes.
-- **Players:** online list with platform badges; announce, kick, ban, unban.
+- **Players:** online list with platform badges; announce, kick, ban, unban; history for everyone who has played (first/last seen, playtime, sessions, level, names used, private notes) and a join/leave log.
+- **Allow list:** Palworld has no whitelist, so PalPanel kicks unapproved players within seconds and lists them for one-click approval.
+- **In-game admins:** mark players Admin and a small UE4SS script gives them Palworld's admin rights (the same as `/AdminPassword`) every time they join.
+- **Mods:** upload Nexus/Vortex `.zip`, `.rar`, or `.7z` files as downloaded; PalPanel places each file by layout (paks, LogicMods, Lua, UE4SS, PalSchema), installs only while the server is stopped, and a startup watchdog turns off newly enabled mods that hang the server. Workshop packages (`Info.json`) work too.
+- **Maintenance:** daily restart with in-game warnings, nightly backups with retention and a copy to an SMB share (NAS), and SteamCMD update checks that can install updates automatically.
 - **Settings:** every `PalWorldSettings.ini` option as a grouped, searchable form. Saving validates first, restarts a running server to apply, and keeps a `.bak` copy.
 - **Accounts and roles:** separate logins with **Owner**, **Admin**, **Moderator**, and **Viewer** roles. Passwords are bcrypt-hashed; sessions use HttpOnly cookies with CSRF protection; repeated failed sign-ins are locked out.
 - **Audit log:** every sign-in and admin action, who did it, when, and from which IP, searchable.
@@ -57,6 +61,14 @@ A free, open-source, self-hosted admin panel for Palworld dedicated servers. One
 | `process` | `command` (array), optional `workDir` | launches the command itself |
 
 Set `cookieSecure: true` when serving over HTTPS, and `trustProxy: true` only behind a proxy or tunnel you control (it trusts `CF-Connecting-IP` / `X-Forwarded-For` for client IPs).
+
+### Coming from the PowerShell panel?
+
+```bash
+palpanel -config palpanel.json import-legacy C:\PalPanel
+```
+
+This copies the allow list, admins, player history, activity log, schedule, and manual mods (with their files). Re-enter the NAS password afterwards.
 
 ### Locked out?
 

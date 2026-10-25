@@ -42,8 +42,10 @@ type Config struct {
 	CookieSecure bool `json:"cookieSecure"`
 	// TrustProxy uses CF-Connecting-IP / X-Forwarded-For for client IPs.
 	// Only enable behind a reverse proxy or tunnel you control.
-	TrustProxy bool   `json:"trustProxy"`
-	Server     Server `json:"server"`
+	TrustProxy bool `json:"trustProxy"`
+	// BackupDir holds local backup zips; empty means <dataDir>/backups.
+	BackupDir string `json:"backupDir,omitempty"`
+	Server    Server `json:"server"`
 }
 
 // Defaults returns a config suited to the current platform.

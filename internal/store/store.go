@@ -58,6 +58,59 @@ var migrations = []string{
 		created_at  INTEGER NOT NULL,
 		finished_at INTEGER
 	);`,
+	`CREATE TABLE kv (
+		key   TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	);
+	CREATE TABLE allowlist (
+		user_id  TEXT PRIMARY KEY,
+		name     TEXT NOT NULL,
+		added_at INTEGER NOT NULL
+	);
+	CREATE TABLE admins (
+		player_id TEXT PRIMARY KEY,
+		user_id   TEXT NOT NULL,
+		name      TEXT NOT NULL,
+		added_at  INTEGER NOT NULL
+	);
+	CREATE TABLE players (
+		player_id    TEXT PRIMARY KEY,
+		user_id      TEXT NOT NULL DEFAULT '',
+		name         TEXT NOT NULL DEFAULT '',
+		names        TEXT NOT NULL DEFAULT '[]',
+		first_seen   INTEGER,
+		last_seen    INTEGER,
+		play_minutes REAL NOT NULL DEFAULT 0,
+		sessions     INTEGER NOT NULL DEFAULT 0,
+		level        INTEGER,
+		buildings    INTEGER,
+		ping         INTEGER,
+		ip           TEXT NOT NULL DEFAULT '',
+		note         TEXT NOT NULL DEFAULT '',
+		banned       INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX players_user ON players(user_id);
+	CREATE TABLE player_events (
+		id        INTEGER PRIMARY KEY,
+		at        INTEGER NOT NULL,
+		kind      TEXT NOT NULL,
+		name      TEXT NOT NULL,
+		player_id TEXT NOT NULL
+	);
+	CREATE TABLE manual_mods (
+		id           TEXT PRIMARY KEY,
+		name         TEXT NOT NULL,
+		file         TEXT NOT NULL,
+		types        TEXT NOT NULL,
+		needs        TEXT NOT NULL,
+		files        TEXT NOT NULL,
+		ignored      INTEGER NOT NULL DEFAULT 0,
+		enabled      INTEGER NOT NULL DEFAULT 0,
+		removed      INTEGER NOT NULL DEFAULT 0,
+		remove_files TEXT NOT NULL DEFAULT '[]',
+		note         TEXT NOT NULL DEFAULT '',
+		added_at     INTEGER NOT NULL
+	);`,
 }
 
 // Open opens (creating if needed) the database at path and applies migrations.

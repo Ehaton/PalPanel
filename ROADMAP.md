@@ -17,12 +17,13 @@ Status: ✅ done · 🚧 in progress · ⬜ planned
 - ⬜ Dockerfile, Windows service and systemd installers
 
 ## Milestone 2: Parity with the legacy panel
-- ⬜ Allow list with auto-kick and one-click approval
-- ⬜ Player roles (in-game admin via the PalPanel agent script)
-- ⬜ Player history: first/last seen, playtime, sessions, notes, activity log
-- ⬜ Mods: Nexus/Vortex archives and Workshop packages, staged installs, startup watchdog with rollback
-- ⬜ Maintenance: daily restart with warnings, backups with NAS copy and retention, SteamCMD updates
-- ⬜ Migration tool that imports the legacy panel's JSON files
+- ✅ Allow list with auto-kick and one-click approval
+- ✅ Player roles (in-game admin via the PalPanel roles script for UE4SS)
+- ✅ Player history: first/last seen, playtime, sessions, notes, activity log
+- ✅ Mods: .zip/.rar/.7z (pure Go, works on Linux), Workshop packages, staged installs, startup watchdog with rollback
+- ✅ Maintenance: daily restart with warnings, backups with NAS copy (pure-Go SMB, encrypted password) and retention, SteamCMD updates
+- ✅ `palpanel import-legacy` imports the legacy panel's data (tested against a live install)
+- ⬜ Switch the production server from the legacy panel to PalPanel
 
 ## Milestone 3: Community features
 - ⬜ Discord webhooks: joins/leaves, crashes, backups, updates, rollbacks

@@ -16,6 +16,10 @@ import (
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/auth"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/config"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/jobs"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/maint"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/mods"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/monitor"
+	"repo.beanlab.tech/cfiaschetti/palpanel/internal/players"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/server"
 	"repo.beanlab.tech/cfiaschetti/palpanel/internal/store"
 )
@@ -31,6 +35,10 @@ type Server struct {
 	Store   *store.Store
 	Mgr     *server.Manager
 	Jobs    *jobs.Runner
+	Players *players.Service
+	Mods    *mods.Manager
+	Maint   *maint.Service
+	Monitor *monitor.Monitor
 	Static  fs.FS
 	Version string
 	// SetupToken must be presented to create the first account; empty once an account exists.
@@ -88,6 +96,31 @@ func (s *Server) Handler() http.Handler {
 	s.route(mux, "GET /api/settings", auth.Admin, s.getSettings)
 	s.route(mux, "POST /api/settings", auth.Admin, s.saveSettings)
 	s.route(mux, "GET /api/audit", auth.Admin, s.auditList)
+
+	s.route(mux, "GET /api/allow", auth.Moderator, s.allowList)
+	s.route(mux, "POST /api/allow/add", auth.Moderator, s.allowAdd)
+	s.route(mux, "POST /api/allow/remove", auth.Moderator, s.allowRemove)
+	s.route(mux, "POST /api/allow/enforce", auth.Admin, s.allowEnforce)
+	s.route(mux, "GET /api/roles", auth.Moderator, s.rolesInfo)
+	s.route(mux, "POST /api/roles/set", auth.Admin, s.rolesSet)
+	s.route(mux, "GET /api/roster", auth.Moderator, s.roster)
+	s.route(mux, "POST /api/roster/note", auth.Moderator, s.rosterNote)
+	s.route(mux, "POST /api/roster/forget", auth.Admin, s.rosterForget)
+
+	s.route(mux, "GET /api/mods", auth.Admin, s.modsInfo)
+	s.route(mux, "POST /api/mods/upload", auth.Admin, s.modsUpload)
+	s.route(mux, "POST /api/mods/toggle", auth.Admin, s.modsToggle)
+	s.route(mux, "POST /api/mods/global", auth.Admin, s.modsGlobal)
+	s.route(mux, "POST /api/mods/delete", auth.Admin, s.modsDelete)
+	s.route(mux, "POST /api/mods/root", auth.Admin, s.modsRoot)
+	s.route(mux, "POST /api/manual/toggle", auth.Admin, s.manualToggle)
+	s.route(mux, "POST /api/manual/remove", auth.Admin, s.manualRemove)
+
+	s.route(mux, "GET /api/schedule", auth.Admin, s.scheduleInfo)
+	s.route(mux, "POST /api/schedule", auth.Admin, s.scheduleSave)
+	s.route(mux, "POST /api/nas", auth.Admin, s.nasSave)
+	s.route(mux, "POST /api/nas/test", auth.Admin, s.nasTest)
+	s.route(mux, "POST /api/jobs/run", auth.Admin, s.jobRun)
 
 	s.route(mux, "GET /api/users", auth.Owner, s.listUsers)
 	s.route(mux, "POST /api/users", auth.Owner, s.createUser)

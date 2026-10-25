@@ -23,7 +23,9 @@ type Func func(ctx context.Context, progress func(string)) (string, error)
 type Active struct {
 	ID      int64  `json:"id"`
 	Kind    string `json:"kind"`
+	Job     string `json:"job"` // same as Kind; the Maintenance tab reads this name
 	Message string `json:"message"`
+	Started string `json:"started"`
 }
 
 // Runner runs at most one server job at a time.
@@ -62,7 +64,7 @@ func (r *Runner) Start(kind, username, first string, fn Func) (int64, error) {
 		r.mu.Unlock()
 		return 0, err
 	}
-	r.active = &Active{ID: id, Kind: kind, Message: first}
+	r.active = &Active{ID: id, Kind: kind, Job: kind, Message: first, Started: time.Now().Format("2006-01-02 15:04")}
 	r.mu.Unlock()
 
 	go func() {

@@ -17,6 +17,9 @@ type Manager struct {
 	Cfg  config.Server
 	Ctrl Controller
 	API  *palworld.Client
+	// BeforeStart runs just before each launch, while the server is stopped
+	// (installing mod files that Windows would otherwise lock, refreshing scripts).
+	BeforeStart func(ctx context.Context)
 }
 
 // NewManager builds a manager for cfg.
@@ -107,6 +110,9 @@ func (m *Manager) Status(ctx context.Context) Status {
 func (m *Manager) Start(ctx context.Context) error {
 	if p, _ := m.Ctrl.Process(ctx); p != nil {
 		return nil
+	}
+	if m.BeforeStart != nil {
+		m.BeforeStart(ctx)
 	}
 	return m.Ctrl.Start(ctx)
 }
